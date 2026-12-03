@@ -196,7 +196,7 @@
         const cat = pickCategory(cats);
         await F.humanPause();
         await report({ step: "prelist-category", ok: true, status: "running", message: F.text(cat) });
-        F.safeClick(cat);
+        F.safeClick(cat, { pickerChoice: true });
         await F.sleep(2000);
         continue;
       }

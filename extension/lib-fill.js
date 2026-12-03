@@ -144,14 +144,17 @@ globalThis.ResaleFill = (() => {
     return input.files.length === files.length;
   }
 
-  function isPostControl(el) {
+  function isPostControl(el, opts = {}) {
     const label = [text(el), el.getAttribute?.("aria-label"), el.value].filter(Boolean).join(" ");
-    return el.type === "submit" || POST_WORDS.test(label);
+    if (POST_WORDS.test(label)) return true;
+    // A submit-type button is refused too, unless the caller knows this one is a
+    // picker choice (eBay's category cards are untyped buttons inside a form).
+    return el.type === "submit" && !opts.pickerChoice;
   }
 
   /** The only click helper. Throws rather than click anything that could publish. */
-  function safeClick(el) {
-    if (isPostControl(el)) throw new Error("Refusing to click a post/submit control");
+  function safeClick(el, opts = {}) {
+    if (isPostControl(el, opts)) throw new Error("Refusing to click a post/submit control");
     el.click();
   }
 
