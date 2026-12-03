@@ -167,6 +167,13 @@
     const query = [L.brand, L.model].filter(Boolean).join(" ") || L.title;
     const say = (body, buttons = [stopButton]) => P.render({ title: "Resale tool: eBay, getting to the form", body, buttons });
     say(`Searching eBay for "${query}", then continuing without a catalog match and choosing "${L.condition}". Nothing is posted.`);
+    // Typing into eBay's start page sends some items (tablets, phones) to a
+    // "sell your device for cash" page instead, so go straight to the match step.
+    if (location.pathname.startsWith("/sl/prelist/suggest")) {
+      await report({ step: "prelist-search", ok: true, status: "running", message: query });
+      location.assign(`/sl/prelist/identify?title=${encodeURIComponent(query)}&isUid=false&sr=sug`);
+      return;
+    }
     const deadline = Date.now() + 90000;
     let searched = false;
     let continued = false;
