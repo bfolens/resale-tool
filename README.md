@@ -30,17 +30,19 @@ The **Proposal** box at the top says what was found and what to check. Anything 
 
 ## Posting to eBay (M2)
 
-On an approved item, the **Post** step has **Post to eBay**. The app creates a post job and hands it to the extension, which opens eBay in a new tab with a small panel at the bottom right:
+On an approved item, the **Post** step has **Post to eBay**. The app creates a post job and hands it to the extension, which opens eBay in a new tab with a small panel at the bottom right, and then works on its own at a human pace:
 
-1. **Find the product**: the panel fills eBay's search box with brand and model. You pick the match and condition; eBay opens its listing form.
-2. **Fill the form**: press *Fill the form*. One step at a time, at a human pace, it uploads the photos and fills title, condition, brand, model, description, Buy It Now, price and local pickup.
-3. If a field can't be filled, it **stops**, outlines the field in red, and says which step failed (also recorded in the app). Fill it yourself and press *I did it, continue*.
+1. **eBay's start pages**: it searches for brand and model, picks **Continue without match** (so your own title and details are used), chooses the condition and opens eBay's listing form.
+2. **The form**: it uploads the photos and fills the title, brand and model (eBay's item-specific pickers, choosing eBay's own value when one matches, else adding yours), checks the condition, types the description, switches to **Buy It Now**, sets the price, turns offers off and sets delivery to **No shipping. Local pickup only**.
+3. If a field can't be filled, it **stops**, outlines the field in red, and says which step failed (also recorded in the app). Fill it yourself and press *I did it, continue*, or *Try again*.
 4. When done, it outlines eBay's **List it** button in green. **You click it.** The extension refuses to click any post/submit control.
 5. When eBay shows the live listing, the extension sends the link back and the item becomes **Listed**. If it misses it, paste the link in the app.
 
+The item location comes from your eBay account settings (shown under Preferences on the form); check it before listing.
+
 If eBay asks you to sign in, sign in normally; the job picks up after. **Copy and open** in the app (copy title, description, price, download photos, open eBay's sell page) works with no extension at all. Every job and step is in the item's history.
 
-Selectors for eBay's listing form live in `extension/selectors.js` (`ebayForm`). The flow is tested end to end against a stand-in form (`tests/e2e`), not yet against eBay's real signed-in form, so the first real run may stop on a step or two; each stop names the field to fix.
+Selectors for eBay's sell pages live in `extension/selectors.js` (`ebayPrelist`, `ebayForm`). They were checked field by field on eBay's real signed-in sell pages on 2026-12-03, and the end-to-end test (`tests/e2e`) runs the extension against stand-in pages that copy that structure. If eBay changes its layout, a stop names the field to fix.
 
 ## Setup
 

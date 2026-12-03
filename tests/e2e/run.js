@@ -19,6 +19,7 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   let withPrice = false;
   await ctx.route("https://www.ebay.com/**", (route) => {
     const u = new URL(route.request().url());
+    if (u.pathname.startsWith("/sl/prelist/identify")) return route.fulfill({ contentType: "text/html", body: fx.identify });
     if (u.pathname.startsWith("/sl/prelist")) return route.fulfill({ contentType: "text/html", body: fx.prelist });
     if (u.pathname.startsWith("/lstng")) return route.fulfill({ contentType: "text/html", body: fx.form({ withPrice }) });
     if (u.pathname.startsWith("/sl/success")) return route.fulfill({ contentType: "text/html", body: fx.success("123456789012") });
@@ -53,15 +54,13 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   if (!ebayTab) console.log("pages:", ctx.pages().map((p) => p.url()), "note:", await app.locator(".banner").allTextContents());
   assert(ebayTab && ebayTab.url().includes("/sl/prelist"), "extension opened eBay's start page");
 
-  await ebayTab.waitForSelector("#resale-tool-panel");
-  await ebayTab.click("#resale-tool-panel >> text=Fill the search box");
-  assert((await ebayTab.inputValue("#kw")) === "Sony WH-1000XM4", "search box filled with brand and model");
+  // Step 1 runs on its own: search, continue without match, condition Used, open the form.
+  await ebayTab.waitForURL(/\/lstng\?/, { timeout: 30000 });
+  const formUrl = new URL(ebayTab.url());
+  assert(formUrl.searchParams.get("cond") === "3000", "searched, skipped the catalog match and chose Used");
 
-  // eBay would now open the form after the user picks a match.
-  await ebayTab.goto("https://www.ebay.com/lstng?draftId=1&mode=AddItem");
-  await ebayTab.waitForSelector("#resale-tool-panel >> text=Fill the form");
-  await ebayTab.click("#resale-tool-panel >> text=Fill the form");
-  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 20000 });
+  // Step 2 also starts on its own; the stand-in form has no price field after Buy It Now.
+  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 40000 });
   const panel1 = await ebayTab.textContent("#resale-tool-panel");
   assert(/Stopped at "Price/.test(panel1), "stops at the missing price field and says which step");
   await ebayTab.screenshot({ path: `${out}/e2e-stopped.png` });
@@ -72,22 +71,23 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
 
   const vals = await ebayTab.evaluate(() => ({
     title: document.getElementById("t").value,
-    cond: document.getElementById("c").value,
-    brand: document.getElementById("b").value,
-    model: document.getElementById("m").value,
-    desc: document.getElementById("d").innerText,
-    fmt: document.getElementById("fmt").value,
-    lp: document.getElementById("lp").checked,
+    brand: document.querySelector('button[name="attributes.Brand"]').textContent.trim(),
+    model: document.querySelector('button[name="attributes.Model"]').textContent.trim(),
+    desc: document.getElementById("se-rte-frame__summary").contentDocument.querySelector(".se-rte-editor__rich").innerText,
+    fmt: document.querySelector("select[name=format]").value,
+    offers: document.querySelector("input[name=bestOfferEnabled]").checked,
+    ship: document.querySelector("select[name=domesticShippingType]").value,
     files: document.getElementById("photos").files.length,
     submitted: !!window.__submitted,
     listOutline: document.getElementById("listit").style.outline,
   }));
   assert(vals.title === "Sony WH-1000XM4 Wireless Noise Cancelling Headphones, Black", "title filled");
-  assert(vals.cond === "3000", "condition Used selected");
-  assert(vals.brand === "Sony" && vals.model === "WH-1000XM4", "brand and model filled");
-  assert(vals.desc.includes("No holds, no shipping"), "description filled with footer");
+  assert(vals.brand === "Sony", "brand picked from eBay's options");
+  assert(vals.model === "WH-1000XM4", "model added as a custom value");
+  assert(vals.desc.includes("No holds, no shipping"), "description typed into the editor, with footer");
   assert(vals.fmt === "FixedPrice", "Buy It Now selected");
-  assert(vals.lp, "local pickup ticked");
+  assert(!vals.offers, "offers turned off");
+  assert(vals.ship === "NOT_SPECIFIED", "delivery set to local pickup only");
   assert(vals.files === 1, "photo uploaded to the file input");
   assert(!vals.submitted, "List it was NOT clicked");
   assert(vals.listOutline.includes("solid"), "List it button highlighted for the user");

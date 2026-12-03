@@ -1,7 +1,9 @@
 // eBay posting flow (F7.2 to F7.6). Runs only while the app has handed the
-// extension an approved job. It fills fields when you press the button, one
-// step at a time at a human pace, stops on the first field it can't fill, and
-// never clicks eBay's own List/Post button: you do that.
+// extension an approved job. It walks eBay's sell pages on its own, at a human
+// pace: product search -> "continue without match" -> condition -> listing form,
+// then fills the form one field at a time. It stops on the first field it can't
+// fill, and never clicks eBay's own List it button: you do that.
+// Field selectors were checked on eBay's real sell pages on 2026-12-03 (selectors.js).
 (async () => {
   const F = globalThis.ResaleFill;
   const P = globalThis.ResalePanel;
@@ -13,20 +15,22 @@
   const L = job.payload.listing;
   const report = (r) => send({ type: "report", jobId: job.jobId, report: r });
 
+  // eBay's condition labels vary by category; first match wins.
   const CONDITION = {
-    new: [/^new$/i, /new with tags/i, /brand new/i],
-    like_new: [/open box/i, /like new/i, /new other/i, /excellent/i],
-    good: [/^used$/i, /pre-owned/i, /good/i],
-    fair: [/^used$/i, /pre-owned/i, /fair/i, /acceptable/i],
+    new: [/^new$/i, /^brand new$/i, /^new with/i],
+    like_new: [/like new/i, /excellent/i, /^used$/i, /^pre-owned/i],
+    good: [/^used$/i, /^pre-owned$/i, /good/i, /^pre-owned/i],
+    fair: [/^used$/i, /^pre-owned$/i, /fair/i, /acceptable/i, /^pre-owned/i],
     for_parts: [/for parts/i, /not working/i],
   };
+  const wantedCondition = CONDITION[L.conditionKey] || CONDITION.good;
 
   const stopButton = { label: "Stop", onClick: async () => { await send({ type: "cancel" }); P.render({ title: "Resale tool", body: "Stopped. Nothing was posted. You can close this tab." }); } };
 
   // ---------- F7.6: signed out ----------
   if (location.hostname === "signin.ebay.com") {
     await report({ step: "login", ok: true, message: "eBay asked to sign in" });
-    P.render({ title: "Resale tool", body: "Sign in to eBay as usual. You'll come back to the listing form and the Resale tool will pick up where it left off.", buttons: [stopButton] });
+    P.render({ title: "Resale tool", body: "Sign in to eBay as usual. The Resale tool picks up where it left off.", buttons: [stopButton] });
     return;
   }
 
@@ -39,65 +43,50 @@
   }
   if (location.pathname.startsWith("/itm/")) return;
 
-  // ---------- Step 1: prelist (find the product) ----------
+  // ---------- Step 1: eBay's start pages, done for you ----------
   if (location.pathname.startsWith("/sl/prelist") || location.pathname.startsWith("/sl/sell")) {
-    const query = [L.brand, L.model].filter(Boolean).join(" ") || L.title;
-    P.render({
-      title: "Resale tool: eBay, step 1 of 2",
-      body: `Put "${query}" in eBay's search box. Then pick the matching product (or continue without a match) and the condition. eBay will open the listing form.`,
-      buttons: [
-        {
-          label: "Fill the search box",
-          primary: true,
-          onClick: async () => {
-            const el = F.find(S.ebayPrelist.search);
-            if (!el || !F.setValue(el, query)) {
-              await report({ step: "prelist-search", ok: false, status: "failed", message: "Couldn't find eBay's search box" });
-              P.render({ title: "Resale tool", body: "Couldn't find eBay's search box. Type the item name yourself; the form step will still work.", buttons: [stopButton] });
-              return;
-            }
-            el.focus();
-            await report({ step: "prelist-search", ok: true });
-            P.render({ title: "Resale tool: eBay, step 1 of 2", body: "Search box filled. Press Enter or eBay's search button, pick the match and condition.", buttons: [stopButton] });
-          },
-        },
-        stopButton,
-      ],
-    });
+    await prelist();
     return;
   }
 
   // ---------- Step 2: the listing form ----------
+  if (!location.pathname.startsWith("/lstng")) return;
+
   const STEPS = [
     { key: "photos", label: `Photos (${job.payload.photos.length})`, run: fillPhotos },
     { key: "title", label: "Title", run: () => fillText(S.ebayForm.title, L.title) },
-    { key: "condition", label: `Condition: ${L.condition}`, run: () => fillChoice(S.ebayForm.condition, CONDITION[L.conditionKey] || [/^used$/i]), optional: true },
-    { key: "brand", label: `Brand: ${L.brand}`, run: () => fillText(S.ebayForm.brand, L.brand), optional: !L.brand },
-    { key: "model", label: `Model: ${L.model}`, run: () => fillText(S.ebayForm.model, L.model), optional: !L.model },
+    { key: "condition", label: `Condition: ${L.condition}`, run: checkCondition },
+    { key: "brand", label: `Brand: ${L.brand}`, run: () => fillSpecific("Brand", L.brand), skip: !L.brand },
+    { key: "model", label: `Model: ${L.model}`, run: () => fillSpecific("Model", L.model), skip: !L.model },
     { key: "description", label: "Description", run: fillDescription },
-    { key: "format", label: "Format: Buy It Now", run: () => fillChoice(S.ebayForm.format, [/buy it now/i, /fixed price/i]), optional: true },
-    { key: "price", label: `Price: $${L.price}`, run: () => fillText(S.ebayForm.price, String(L.price)) },
-    { key: "localPickup", label: "Delivery: local pickup", run: () => fillChoice(S.ebayForm.localPickup, [/local pickup/i]) },
-  ];
+    { key: "format", label: "Format: Buy It Now", run: () => pickListbox(S.ebayForm.format, /buy it now/i, "FixedPrice") },
+    { key: "price", label: `Price: $${L.price}`, run: fillPrice },
+    { key: "offers", label: "Offers: off (fixed price)", run: offersOff, optional: true },
+    { key: "localPickup", label: "Delivery: local pickup only", run: () => pickListbox(S.ebayForm.shippingType, /local pickup only/i, "NOT_SPECIFIED") },
+  ].filter((s) => !s.skip);
   const state = Object.fromEntries(STEPS.map((s) => [s.key, (job.completed || []).includes(s.key) ? "ok" : "todo"]));
   const notes = {};
 
   function draw(extra = {}) {
     P.render({
-      title: "Resale tool: eBay, step 2 of 2",
-      body: extra.body ?? "Press Fill to put the approved listing into this form. Nothing is posted: you check the form and click List it yourself.",
+      title: "Resale tool: eBay, filling the form",
+      body: extra.body ?? "Filling in the approved listing. Nothing is posted: you check the form and click List it yourself.",
       steps: STEPS.map((s) => ({ label: s.label, state: state[s.key], note: notes[s.key] })),
-      buttons: extra.buttons ?? [{ label: "Fill the form", primary: true, onClick: () => runFrom(0) }, stopButton],
+      buttons: extra.buttons ?? [stopButton],
     });
   }
   draw();
+  // Let eBay finish building the form, then start on its own.
+  await F.waitFor(() => F.find(S.ebayForm.title), 15000);
+  await F.sleep(1500);
+  runFrom(0);
 
   async function runFrom(start) {
     for (let i = start; i < STEPS.length; i++) {
       const s = STEPS[i];
       if (state[s.key] === "ok") continue;
       state[s.key] = "run";
-      draw({ body: "Filling…", buttons: [stopButton] });
+      draw({ body: "Filling…" });
       let res;
       try {
         res = await s.run();
@@ -106,9 +95,16 @@
       }
       if (res.ok) {
         state[s.key] = "ok";
+        if (res.note) notes[s.key] = res.note;
         await send({ type: "markDone", jobId: job.jobId, step: s.key });
-        await report({ step: s.key, ok: true, status: "running" });
+        await report({ step: s.key, ok: true, status: "running", message: res.note });
         await F.humanPause();
+        continue;
+      }
+      if (s.optional) {
+        state[s.key] = "fail";
+        notes[s.key] = `${res.message || "not found"}; check it yourself`;
+        await report({ step: s.key, ok: false, status: "running", message: notes[s.key] });
         continue;
       }
       // F7.5: stop, highlight, say which step failed.
@@ -120,6 +116,7 @@
         body: `Stopped at "${s.label}". ${res.el ? "The field is outlined in red." : "eBay's layout may have changed."} Fill it in yourself, then continue.`,
         buttons: [
           { label: "I did it, continue", primary: true, onClick: async () => { state[s.key] = "ok"; notes[s.key] = "done by you"; await report({ step: s.key, ok: true, status: "running", message: "Filled by hand" }); runFrom(i + 1); } },
+          { label: "Try again", onClick: () => { state[s.key] = "todo"; runFrom(i); } },
           stopButton,
         ],
       });
@@ -128,28 +125,160 @@
     await report({ step: "ready", ok: true, status: "filled", message: "Form filled; waiting for you to click List it" });
     const post = F.find(S.ebayForm.postButton);
     if (post) F.highlight(post, "#1a7f37");
-    draw({ body: "Done. Check every field and photo, then click eBay's own List it button (outlined in green). The app saves the link once the listing is live.", buttons: [stopButton] });
+    draw({ body: "Done. Check every field and photo (and the item location under Preferences), then click eBay's own List it button, outlined in green. The app saves the link once the listing is live." });
   }
 
-  // ---------- step implementations ----------
+  // ---------- step 1 ----------
+
+  async function prelist() {
+    const query = [L.brand, L.model].filter(Boolean).join(" ") || L.title;
+    const say = (body, buttons = [stopButton]) => P.render({ title: "Resale tool: eBay, getting to the form", body, buttons });
+    say(`Searching eBay for "${query}", then continuing without a catalog match and choosing "${L.condition}". Nothing is posted.`);
+    const deadline = Date.now() + 60000;
+    let searched = false;
+    let continued = false;
+    // The pages change in place, so look at what's on screen until the form opens.
+    while (Date.now() < deadline) {
+      const radios = [...document.querySelectorAll(S.ebayPrelist.conditionRadio)].filter(F.visible);
+      if (radios.length) {
+        const radio = pickConditionRadio(radios);
+        if (!radio) {
+          await report({ step: "prelist-condition", ok: false, status: "running", message: `No condition like "${L.condition}" offered` });
+          say(`Pick the condition yourself (eBay doesn't offer "${L.condition}" here), then press "Continue to listing".`);
+          return;
+        }
+        F.safeClick(radio);
+        await F.humanPause();
+        const next = F.findButton(S.ebayPrelist.conditionContinue);
+        if (next && !next.disabled) {
+          await report({ step: "prelist-condition", ok: true, status: "running", message: labelOf(radio) });
+          F.safeClick(next);
+          say("Opening eBay's listing form…");
+          return;
+        }
+      }
+      const noMatch = !continued && F.findButton(S.ebayPrelist.noMatch);
+      if (noMatch) {
+        await F.humanPause();
+        await report({ step: "prelist-match", ok: true, status: "running", message: "Continued without a catalog match" });
+        F.safeClick(noMatch);
+        continued = true;
+        await F.sleep(1500);
+        continue;
+      }
+      const box = !searched && F.find(S.ebayPrelist.search);
+      if (box) {
+        F.setValue(box, query);
+        await F.humanPause();
+        const go = F.find(S.ebayPrelist.searchButton);
+        if (go) F.safeClick(go);
+        else box.form?.requestSubmit?.();
+        searched = true;
+        await report({ step: "prelist-search", ok: true, status: "running", message: query });
+        await F.sleep(2500);
+        continue;
+      }
+      await F.sleep(700);
+    }
+    await report({ step: "prelist", ok: false, status: "running", message: "eBay's start pages didn't look as expected" });
+    say("eBay's start pages didn't look as expected. Get to the listing form yourself (search, continue, pick the condition); filling starts there by itself.");
+  }
+
+  function labelOf(input) {
+    return F.text(document.querySelector(`label[for="${CSS.escape(input.id)}"]`) || input.closest("label")) || input.value;
+  }
+
+  function pickConditionRadio(radios) {
+    for (const re of wantedCondition) {
+      const r = radios.find((x) => re.test(labelOf(x)));
+      if (r) return r;
+    }
+    return null;
+  }
+
+  // ---------- step 2 implementations ----------
 
   function fillText(spec, value) {
     const el = F.find(spec);
     if (!el) return { ok: false, message: "field not found" };
-    if (el.tagName === "BUTTON" || el.getAttribute("role") === "combobox" && !("value" in el)) return { ok: false, el, message: "this is a picker; choose it by hand" };
     return F.setValue(el, value) ? { ok: true } : { ok: false, el, message: "value didn't stick" };
   }
 
-  function fillChoice(spec, wanted) {
-    const el = F.find(spec);
-    if (!el) return { ok: false, message: "field not found" };
-    return F.choose(el, wanted) ? { ok: true } : { ok: false, el, message: "no matching option" };
+  async function fillPrice() {
+    // The price field is rebuilt after switching to Buy It Now.
+    const el = await F.waitFor(() => F.find(S.ebayForm.price), 5000);
+    if (!el) return { ok: false, message: "price field not found" };
+    F.setValue(el, String(L.price));
+    await F.sleep(300);
+    return Number(String(el.value).replace(/[^0-9.]/g, "")) === Number(L.price) ? { ok: true } : { ok: false, el, message: "price didn't stick" };
   }
 
-  function fillDescription() {
-    const el = F.find(S.ebayForm.description);
-    if (!el) return { ok: false, message: "field not found" };
-    return F.setRichText(el, L.description) ? { ok: true } : { ok: false, el, message: "editor didn't accept the text" };
+  function checkCondition() {
+    const el = F.find(S.ebayForm.conditionValue);
+    if (!el) return { ok: false, message: "condition not found" };
+    const shown = F.text(el);
+    if (wantedCondition.some((re) => re.test(shown))) return { ok: true, note: shown };
+    return { ok: false, el, message: `eBay shows "${shown}"; change it to ${L.condition}` };
+  }
+
+  /** Item specifics: open the picker, search, pick the matching option or add our own value. */
+  async function fillSpecific(name, value) {
+    const btn = document.querySelector(S.ebayForm.specificButton(name));
+    if (!btn) return { ok: false, message: `no ${name} field in this category` };
+    const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const current = F.text(btn);
+    if (current && current !== name && (norm(current) === norm(value) || norm(current).includes(norm(value)))) return { ok: true, note: `eBay already has "${current}"` };
+    btn.scrollIntoView({ block: "center" });
+    F.safeClick(btn);
+    const box = await F.waitFor(() => { const b = document.querySelector(S.ebayForm.specificSearch(name)); return b && F.visible(b) ? b : null; }, 3000);
+    if (!box) return { ok: false, el: btn, message: `${name} picker didn't open` };
+    F.setValue(box, value, { blur: false });
+    await F.sleep(900);
+    const scope = box.closest("[class*='filter-menu'], [class*='menu']") || box.parentElement.parentElement.parentElement.parentElement;
+    const options = [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].filter(F.visible);
+    const exact = options.find((o) => norm(F.text(o)) === norm(value));
+    const custom = [...document.querySelectorAll(S.ebayForm.specificCustom)].find(F.visible);
+    const target = exact || custom;
+    if (!target) return { ok: false, el: btn, message: `couldn't choose "${value}"` };
+    F.safeClick(target);
+    await F.sleep(700);
+    const now = F.text(document.querySelector(S.ebayForm.specificButton(name)));
+    return norm(now).includes(norm(value)) ? { ok: true } : { ok: false, el: btn, message: `${name} shows "${now}"` };
+  }
+
+  async function fillDescription() {
+    const frame = document.querySelector(S.ebayForm.descriptionFrame);
+    const doc = frame?.contentDocument;
+    const ed = doc?.querySelector(S.ebayForm.descriptionEditor);
+    if (!ed) return { ok: false, el: frame, message: "description editor not found" };
+    return F.typeRichText(ed, L.description) ? { ok: true } : { ok: false, el: frame, message: "editor didn't accept the text" };
+  }
+
+  /** eBay's styled dropdowns: a button over a hidden <select>. */
+  async function pickListbox(selectCss, optionText, value) {
+    const sel = document.querySelector(selectCss);
+    if (!sel) return { ok: false, message: "field not found" };
+    if (sel.value === value) return { ok: true };
+    const wrap = sel.parentElement;
+    const btn = wrap.querySelector("button");
+    if (!btn) return { ok: false, message: "dropdown not found" };
+    btn.scrollIntoView({ block: "center" });
+    F.safeClick(btn);
+    await F.sleep(400);
+    const opt = [...wrap.querySelectorAll("[role='option']")].find((o) => optionText.test(F.text(o)));
+    if (!opt) return { ok: false, el: btn, message: "option not offered" };
+    F.safeClick(opt);
+    await F.sleep(1500);
+    const again = document.querySelector(selectCss);
+    return again?.value === value ? { ok: true } : { ok: false, el: btn, message: "choice didn't stick" };
+  }
+
+  async function offersOff() {
+    const box = document.querySelector(S.ebayForm.bestOffer);
+    if (!box) return { ok: true, note: "no offers option" };
+    if (box.checked) F.safeClick(box);
+    await F.sleep(300);
+    return box.checked ? { ok: false, el: box, message: "couldn't turn offers off" } : { ok: true };
   }
 
   async function fillPhotos() {
@@ -158,7 +287,9 @@
     const res = await send({ type: "getPhotos" });
     if (!res?.ok) return { ok: false, el: input, message: res?.error || "couldn't load photos from the app" };
     const files = res.photos.map(F.base64ToFile);
-    return F.setFiles(input, input.multiple ? files : files.slice(0, 1)) ? { ok: true } : { ok: false, el: input, message: "upload field rejected the files" };
+    if (!F.setFiles(input, input.multiple ? files : files.slice(0, 1))) return { ok: false, el: input, message: "upload field rejected the files" };
+    await F.sleep(2000 + 1000 * files.length); // eBay uploads in the background
+    return { ok: true };
   }
 
   function findLiveListingUrl() {

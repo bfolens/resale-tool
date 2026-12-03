@@ -14,28 +14,34 @@ globalThis.RESALE_SELECTORS = {
     fewerWordsDivider: [".srp-river-answer--REWRITE_START", "li.srp-river-answer"],
     fewerWordsText: /matching fewer words|fewer words/i,
   },
-  // eBay listing flow. Each field: CSS candidates first, then label/aria text to
-  // search for. Not yet verified on a live signed-in form: fix here if a step fails.
+  // eBay listing flow. Checked against eBay's real signed-in sell pages on 2026-12-03
+  // (prelist suggest -> identify -> condition dialog -> /lstng form).
   ebayPrelist: {
     search: {
-      css: ["input[name='keywords']", "input[aria-label*='selling' i]", "input[placeholder*='selling' i]", "input[type='search']"],
-      labels: [/tell us what you.re selling/i, /what are you selling/i, /enter brand, model/i],
+      css: ["input[aria-label*='selling' i]", "input[placeholder*='selling' i]", "input[name='keywords']"],
+      labels: [/tell us what you.re selling/i, /what are you selling/i],
     },
+    searchButton: { css: ["button.keyword-suggestion__button", "button[aria-label='Search']"], labels: [] },
+    noMatch: { css: ["button.prelist-radix__next-action"], text: /continue without match/i },
+    conditionRadio: "input[type='radio'][name='condition']",
+    conditionContinue: { css: ["button.condition-dialog-radix__continue-btn"], text: /continue to listing/i },
   },
   ebayForm: {
     photos: { css: ["input[type='file'][accept*='image']", "input[type='file']"], labels: [] },
-    title: { css: ["input[name='title']", "input#title", "textarea[name='title']"], labels: [/^item title/i, /^title$/i] },
-    brand: { css: ["input[name='attributes.Brand']", "input[name*='Brand']"], labels: [/^brand$/i] },
-    model: { css: ["input[name='attributes.Model']", "input[name*='Model']"], labels: [/^model$/i] },
-    condition: { css: ["select[name='condition']", "select[name*='condition' i]"], labels: [/^condition$/i, /item condition/i] },
-    description: {
-      css: ["textarea[name='description']", "div[contenteditable='true'][aria-label*='description' i]", "iframe[title*='description' i]", "iframe#se-rte-frame__summary"],
-      labels: [/^description$/i, /item description/i],
-    },
-    format: { css: ["select[name='format']", "select[name*='format' i]"], labels: [/^format$/i, /pricing format/i] },
-    price: { css: ["input[name='price']", "input[name*='binPrice' i]", "input[name*='price' i]"], labels: [/^(buy it now )?price$/i, /item price/i] },
-    localPickup: { css: ["input[name*='localPickup' i]", "input[value*='LocalPickup' i]"], labels: [/local pickup/i] },
-    // The platform's own submit button: only ever highlighted, never clicked.
-    postButton: { css: ["button[type='submit']"], labels: [/^list it$/i, /^list item$/i, /^post listing$/i] },
+    title: { css: ["input[name='title']"], labels: [/^item title/i] },
+    // Item specifics are buttons that open a search box with options (or "add your own").
+    specificButton: (name) => `button[name="attributes.${name}"]`,
+    specificSearch: (name) => `input[name="search-box-attributes${name.replace(/\s+/g, "")}"]`,
+    specificOption: "[role='menuitemradio'], [role='menuitemcheckbox']",
+    specificCustom: "button.se-filter-menu-button__add-custom-value",
+    conditionValue: { css: ["button[name='condition']", "#summary-condition-field-value"], labels: [] },
+    descriptionFrame: "iframe#se-rte-frame__summary, iframe[title='Description']",
+    descriptionEditor: ".se-rte-editor__rich, [contenteditable='true']",
+    format: "select[name='format']",
+    price: { css: ["input[name='price']"], labels: [/^item price/i, /^buy it now/i] },
+    bestOffer: "input[name='bestOfferEnabled']",
+    shippingType: "select[name='domesticShippingType']",
+    // The platform's own List it button: only ever highlighted, never clicked.
+    postButton: { css: ["button[aria-label='List it']"], labels: [/^list it$/i] },
   },
 };

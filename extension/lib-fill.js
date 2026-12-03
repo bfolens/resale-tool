@@ -33,15 +33,50 @@ globalThis.ResaleFill = (() => {
     return null;
   }
 
+  /** Polls until fn() returns something truthy, or gives up and returns null. */
+  async function waitFor(fn, ms = 5000, every = 250) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const v = fn();
+      if (v) return v;
+      await sleep(every);
+    }
+    return null;
+  }
+
+  /** A visible button by CSS candidates whose text matches spec.text (if given). */
+  function findButton(spec, root = document) {
+    for (const css of spec.css || []) {
+      const el = [...root.querySelectorAll(css)].find((e) => visible(e) && (!spec.text || spec.text.test(text(e))));
+      if (el) return el;
+    }
+    if (spec.text) return [...root.querySelectorAll("button")].find((e) => visible(e) && spec.text.test(text(e))) || null;
+    return null;
+  }
+
+  /** Types into a contenteditable editor like a paste, so the editor keeps its own state in sync. */
+  function typeRichText(editor, value) {
+    const doc = editor.ownerDocument;
+    editor.focus();
+    doc.execCommand("selectAll");
+    const ok = doc.execCommand("insertText", false, value);
+    if (!ok) {
+      editor.textContent = value;
+    }
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    editor.blur();
+    return text(editor).length > 0;
+  }
+
   /** Sets a value through the native setter so React/Marko-style inputs notice. */
-  function setValue(el, value) {
+  function setValue(el, value, opts = {}) {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     el.focus();
     setter ? setter.call(el, value) : (el.value = value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    el.blur();
+    if (opts.blur !== false) el.blur();
     return String(el.value) === String(value);
   }
 
@@ -117,5 +152,5 @@ globalThis.ResaleFill = (() => {
     return new File([bytes], p.name, { type: p.type });
   }
 
-  return { find, setValue, setRichText, choose, setFiles, safeClick, isPostControl, highlight, humanPause, sleep, base64ToFile, text, visible };
+  return { find, findButton, waitFor, typeRichText, setValue, setRichText, choose, setFiles, safeClick, isPostControl, highlight, humanPause, sleep, base64ToFile, text, visible };
 })();
