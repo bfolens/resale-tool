@@ -33,7 +33,7 @@ The **Proposal** box at the top says what was found and what to check. Anything 
 On an approved item, the **Post** step has **Post to eBay**. The app creates a post job and hands it to the extension, which opens eBay in a new tab with a small panel at the bottom right, and then works on its own at a human pace:
 
 1. **eBay's start pages**: it searches for brand and model, picks **Continue without match** (so your own title and details are used), chooses the condition and opens eBay's listing form.
-2. **The form**: it uploads the photos and fills the title, brand and model (eBay's item-specific pickers, choosing eBay's own value when one matches, else adding yours), checks the condition, types the description, switches to **Buy It Now**, sets the price, turns offers off and sets delivery to **No shipping. Local pickup only**.
+2. **The form**: it uploads the photos and fills the title, brand and model (eBay's item-specific pickers, choosing eBay's own value when one matches, else adding yours), checks the condition, types the description, switches to **Buy It Now**, sets the price, and sets offers and delivery from your eBay settings (shipping method, calculated / flat / free cost, optional local pickup, or pickup only).
 3. If a field can't be filled, it **stops**, outlines the field in red, and says which step failed (also recorded in the app). Fill it yourself and press *I did it, continue*, or *Try again*.
 4. When done, it outlines eBay's **List it** button in green. **You click it.** The extension refuses to click any post/submit control.
 5. When eBay shows the live listing, the extension sends the link back and the item becomes **Listed**. If it misses it, paste the link in the app.
@@ -61,7 +61,7 @@ npm run dev                  # http://localhost:3000
 - **Gmail** (optional, for purchase lookup): in Google Cloud console create a project, enable the Gmail API, set up the OAuth consent screen (External, add yourself as a test user), then create an OAuth client of type *Web application* with redirect URI `http://localhost:3000/api/gmail/callback`. Put its ID and secret in `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, then use **Settings → Connect Gmail**. Scope is `gmail.readonly` only.
 - **EXTENSION_TOKEN**: `openssl rand -hex 16`.
 
-Then in **Settings**, set your pickup area (neighborhood, never your street address), ZIP and description footer.
+Then in **Settings**, set your pickup area (neighborhood, never your street address) and ZIP. Under **Marketplaces**, set what differs per site: delivery (eBay ships by default; Marketplace and Craigslist are pickup only), shipping cost, offers, a price adjustment and the description footer.
 
 ### Chrome extension
 
