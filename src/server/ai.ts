@@ -25,6 +25,8 @@ export function storedClaudeKey(): string | undefined {
 }
 
 function anthropic(): Anthropic {
+  // An empty ANTHROPIC_API_KEY= line in .env.local would otherwise shadow a saved sign-in.
+  if (process.env.ANTHROPIC_API_KEY === "") delete process.env.ANTHROPIC_API_KEY;
   // ANTHROPIC_API_KEY in the environment wins; else the key saved in Settings;
   // else the zero-arg constructor's own lookup (e.g. an `ant auth login` profile).
   const key = process.env.ANTHROPIC_API_KEY || storedClaudeKey();
