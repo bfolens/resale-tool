@@ -52,7 +52,8 @@ describe("post jobs", () => {
     const payload = pub.jobPayload(job.id, "http://localhost:3000");
     expect(payload.startUrl).toContain("ebay.com");
     expect(payload.listing).toMatchObject({ title: "Sony WH-1000XM4 Headphones, Black", price: 150, brand: "Sony", model: "WH-1000XM4", condition: "Used" });
-    expect(payload.listing.description).toContain("no shipping");
+    expect(payload.listing.delivery).toMatchObject({ mode: "shipping", shippingCost: "calculated" });
+    expect(payload.listing.allowOffers).toBe(false);
     expect(payload.photos[0].url).toMatch(/^http:\/\/localhost:3000\/api\/ext\/photos\//);
 
     pub.reportJob(job.id, { step: "title", ok: true, status: "running" });

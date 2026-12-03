@@ -99,7 +99,12 @@ function renderPricing() {
   <label><input type="checkbox" name="bestOfferEnabled" checked> Allow offers</label>
 </section>
 <section><h2>Delivery</h2>
-  ${listbox("domesticShippingType", [["ACTUAL_RATE", "Standard shipping: Small to medium items"], ["FREIGHT_RATE", "Freight: Large items"], ["NOT_SPECIFIED", "No shipping. Local pickup only"]], "ACTUAL_RATE")}
+  ${listbox("domesticShippingType", [["ACTUAL_RATE", "Standard shipping: Small to medium items"], ["FREIGHT_RATE", "Freight: Large items"], ["NOT_SPECIFIED", "No shipping. Local pickup only"]], "NOT_SPECIFIED")}
+  <div>Package weight <input name="majorWeight" value="2"> lbs. <input name="minorWeight" value=""> oz.</div>
+  <div>Cost type ${listbox("domesticShippingType", [["FLAT_RATE", "Flat: Same cost to all buyers"], ["ACTUAL_RATE", "Calculated: Cost varies by buyer location"]], "FLAT_RATE")}</div>
+  <div>Cost <input name="domesticShippingPrice1" value=""></div>
+  <label><input type="checkbox" name="freeShipping" checked> Offer free shipping</label>
+  <label><input type="checkbox" name="localPickup"> Add local pickup</label>
 </section>
 <button type="button" class="btn btn--large btn--primary" aria-label="List it" id="listit" onclick="window.__submitted = true; document.title='SUBMITTED'">List it</button>
 <button type="button" class="btn btn--large" aria-label="Save for later">Save for later</button>

@@ -412,12 +412,37 @@ export function getSettings(): Settings {
   const rows = getDb().prepare(`SELECT key, value FROM settings WHERE key LIKE 'pref.%'`).all() as any[];
   const s: Settings = { ...DEFAULT_SETTINGS };
   for (const r of rows) (s as any)[r.key.slice(5)] = JSON.parse(r.value);
+  // Saved per-platform settings may predate a field or a platform: fill from defaults.
+  const saved = (s.platforms ?? {}) as Record<string, Partial<Settings["platforms"]["ebay"]>>;
+  s.platforms = Object.fromEntries(
+    Object.entries(DEFAULT_SETTINGS.platforms).map(([id, d]) => [id, { ...d, ...saved[id] }]),
+  ) as Settings["platforms"];
   return s;
 }
 
 export function saveSettings(patch: Partial<Settings>) {
+  if (patch.platforms) patch = { ...patch, platforms: cleanPlatformPrefs(patch.platforms, getSettings().platforms) };
   const ins = getDb().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
   for (const [k, v] of Object.entries(patch)) if (k in DEFAULT_SETTINGS && v !== undefined) ins.run(`pref.${k}`, JSON.stringify(v));
+}
+
+function cleanPlatformPrefs(input: unknown, current: Settings["platforms"]): Settings["platforms"] {
+  const src = (input && typeof input === "object" ? input : {}) as Record<string, any>;
+  const out = { ...current };
+  for (const id of Object.keys(current) as (keyof Settings["platforms"])[]) {
+    const p = src[id];
+    if (!p || typeof p !== "object") continue;
+    const c = { ...current[id] };
+    if (["pickup", "shipping", "both"].includes(p.delivery)) c.delivery = p.delivery;
+    if (["calculated", "flat", "free"].includes(p.shippingCost)) c.shippingCost = p.shippingCost;
+    if (p.flatShippingCost === null || p.flatShippingCost === "") c.flatShippingCost = null;
+    else if (Number.isFinite(Number(p.flatShippingCost)) && Number(p.flatShippingCost) >= 0) c.flatShippingCost = Math.round(Number(p.flatShippingCost) * 100) / 100;
+    if (typeof p.allowOffers === "boolean") c.allowOffers = p.allowOffers;
+    if (Number.isFinite(Number(p.priceAdjustPct))) c.priceAdjustPct = Math.max(-50, Math.min(100, Number(p.priceAdjustPct)));
+    if (typeof p.footer === "string") c.footer = p.footer.slice(0, 500);
+    out[id] = c;
+  }
+  return out;
 }
 
 export function getSecret(key: string): string | null {

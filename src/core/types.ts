@@ -145,6 +145,9 @@ export interface MasterListing {
 
 export interface PlatformListing {
   platform: PlatformId;
+  /** This marketplace's delivery and offer settings at the time of mapping. */
+  delivery?: { mode: DeliveryMode; shippingCost: ShippingCost; flatShippingCost: number | null };
+  allowOffers?: boolean;
   title: string;
   description: string;
   price: number;
@@ -185,16 +188,52 @@ export interface ValidationIssue {
   message: string;
 }
 
+/** How buyers get the item on a given marketplace. */
+export type DeliveryMode = "pickup" | "shipping" | "both";
+/** How shipping is charged: by the marketplace's calculator, a fixed amount, or included in the price. */
+export type ShippingCost = "calculated" | "flat" | "free";
+
+/** What's unique to one marketplace: delivery, offers, price adjustment, description footer. */
+export interface PlatformPrefs {
+  delivery: DeliveryMode;
+  shippingCost: ShippingCost;
+  /** Used when shippingCost is "flat". */
+  flatShippingCost: number | null;
+  allowOffers: boolean;
+  /** Percent added to (or, if negative, taken off) the proposed price on this marketplace, e.g. 10 to cover fees. */
+  priceAdjustPct: number;
+  /** Added to the end of every description on this marketplace. */
+  footer: string;
+}
+
+const PICKUP_FOOTER = "Local pickup only. Cash or payment app at pickup. No holds, no shipping.";
+
+export const DEFAULT_PLATFORM_PREFS: Record<PlatformId, PlatformPrefs> = {
+  ebay: { delivery: "shipping", shippingCost: "calculated", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: "" },
+  facebook: { delivery: "pickup", shippingCost: "flat", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: PICKUP_FOOTER },
+  craigslist: { delivery: "pickup", shippingCost: "flat", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: PICKUP_FOOTER },
+};
+
 export interface Settings {
   pickupArea: string;
   pickupZip: string;
+  /** Older single footer; kept so saved settings still load. Per-platform footers replace it. */
   paymentFooter: string;
   pricingPreference: PricingPreference;
+  platforms: Record<PlatformId, PlatformPrefs>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   pickupArea: "",
   pickupZip: "",
-  paymentFooter: "Local pickup only. Cash or payment app at pickup. No holds, no shipping.",
+  paymentFooter: PICKUP_FOOTER,
   pricingPreference: "balanced",
+  platforms: DEFAULT_PLATFORM_PREFS,
 };
+
+/** One-line summary of a marketplace's delivery terms, for review screens. */
+export function deliveryLabel(p: Pick<PlatformPrefs, "delivery" | "shippingCost" | "flatShippingCost">): string {
+  if (p.delivery === "pickup") return "Local pickup only";
+  const cost = p.shippingCost === "free" ? "free shipping" : p.shippingCost === "flat" ? `$${(p.flatShippingCost ?? 0).toFixed(2)} flat shipping` : "calculated shipping";
+  return p.delivery === "both" ? `Shipping (${cost}) or local pickup` : `Shipping (${cost})`;
+}

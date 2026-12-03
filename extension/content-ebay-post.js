@@ -43,6 +43,12 @@
   }
   if (location.pathname.startsWith("/itm/")) return;
 
+  // A job that already filled its form, or one left over from an earlier day, never
+  // touches another sell page: those are listings you're making yourself.
+  const thisDraft = new URLSearchParams(location.search).get("draftId");
+  const ownDraft = thisDraft && (job.completed || []).some((k) => k.startsWith(`${thisDraft}:`));
+  if (!ownDraft && (job.status === "filled" || (job.startedAt && Date.now() - job.startedAt > 12 * 3600 * 1000))) return;
+
   // ---------- Step 1: eBay's start pages, done for you ----------
   if (location.pathname.startsWith("/sl/prelist") || location.pathname.startsWith("/sl/sell")) {
     await prelist();
@@ -61,8 +67,8 @@
     { key: "specifics", label: "Other item specifics", run: fillOtherSpecifics },
     { key: "description", label: "Description", run: fillDescription },
     { key: "format", label: "Format: Buy It Now", run: () => pickListbox(S.ebayForm.format, /buy it now/i, "FixedPrice") },
-    { key: "offers", label: "Offers: off (fixed price)", run: offersOff, optional: true },
-    { key: "localPickup", label: "Delivery: local pickup only", run: () => pickListbox(S.ebayForm.shippingType, /local pickup only/i, "NOT_SPECIFIED") },
+    { key: "offers", label: L.allowOffers ? "Offers: on" : "Offers: off (fixed price)", run: () => setOffers(!!L.allowOffers), optional: true },
+    { key: "delivery", label: `Delivery: ${L.fields?.delivery || "local pickup only"}`, run: fillDelivery },
     // Last: eBay may refill its own suggested price when other pricing or delivery settings change.
     { key: "price", label: `Price: $${L.price}`, run: fillPrice },
   ].filter((s) => !s.skip);
@@ -153,7 +159,7 @@
         if (attempt === 0) { await fillPrice(); continue; }
       }
       if (document.querySelector(S.ebayForm.format)?.value !== "FixedPrice") off.push("format isn't Buy It Now");
-      if (document.querySelector(S.ebayForm.shippingType)?.value !== "NOT_SPECIFIED") off.push("delivery isn't local pickup only");
+      off.push(...deliveryProblems());
       const missing = requiredSpecifics().filter((n) => !specificValue(n));
       if (missing.length) off.push(`eBay requires ${missing.join(", ")}`);
       if (!off.length) break;
@@ -434,6 +440,27 @@
   }
 
   /** eBay's styled dropdowns: a button over a hidden <select>. */
+  /** Like pickListbox, for a select found by a function; ok(value) says whether the result is acceptable. */
+  async function pickListboxEl(getSel, optionText, ok) {
+    await F.settle(800, 8000);
+    const sel = await F.waitFor(getSel, 8000);
+    if (!sel) return { ok: false, message: "field not found" };
+    if (ok(sel.value)) return { ok: true };
+    const wrap = sel.parentElement;
+    const btn = wrap.querySelector("button");
+    if (!btn) return { ok: false, message: "dropdown not found" };
+    btn.scrollIntoView({ block: "center" });
+    F.safeClick(btn);
+    await F.sleep(400);
+    const opt = [...wrap.querySelectorAll("[role='option']")].find((o) => optionText.test(F.text(o)));
+    if (!opt) return { ok: false, el: btn, message: "option not offered" };
+    F.safeClick(opt);
+    await F.sleep(800);
+    await F.settle(1000, 10000);
+    const again = await F.waitFor(getSel, 8000);
+    return again && ok(again.value) ? { ok: true } : { ok: false, el: again?.parentElement?.querySelector("button") || btn, message: "choice didn't stick" };
+  }
+
   async function pickListbox(selectCss, optionText, value) {
     await F.settle(800, 8000);
     const sel = await F.waitFor(() => document.querySelector(selectCss), 8000);
@@ -455,14 +482,86 @@
     return again?.value === value ? { ok: true } : { ok: false, el: again?.parentElement?.querySelector("button") || btn, message: "choice didn't stick" };
   }
 
-  async function offersOff() {
+  async function setOffers(on) {
     await F.settle(800, 8000);
     const box = await F.waitFor(() => document.querySelector(S.ebayForm.bestOffer), 6000);
-    if (!box) return { ok: true, note: "no offers option" };
-    if (box.checked) F.safeClick(box);
+    if (!box) return on ? { ok: false, message: "no offers option" } : { ok: true, note: "no offers option" };
+    if (box.checked !== on) F.safeClick(box);
     await F.sleep(800);
     const again = document.querySelector(S.ebayForm.bestOffer);
-    return again?.checked ? { ok: false, el: again, message: "couldn't turn offers off" } : { ok: true };
+    return again?.checked === on ? { ok: true } : { ok: false, el: again, message: `couldn't turn offers ${on ? "on" : "off"}` };
+  }
+
+  // eBay's delivery section has two dropdowns with the same name: the shipping
+  // method (includes "No shipping. Local pickup only") and the cost type
+  // (Calculated / Flat), plus checkboxes for free shipping and adding local pickup.
+  const shipSelects = () => [...document.querySelectorAll(S.ebayForm.shippingType)];
+  const methodSelect = () => shipSelects().find((s) => [...s.options].some((o) => o.value === "NOT_SPECIFIED"));
+  const costSelect = () => shipSelects().find((s) => s !== methodSelect() && [...s.options].some((o) => o.value === "ACTUAL_RATE" || o.value === "FLAT_RATE"));
+  const DELIVERY = L.delivery || { mode: "pickup", shippingCost: "flat", flatShippingCost: null };
+
+  async function fillDelivery() {
+    await F.settle(800, 8000);
+    if (!(await F.waitFor(methodSelect, 8000))) return { ok: false, message: "delivery options not found" };
+    if (DELIVERY.mode === "pickup") return pickListboxEl(methodSelect, /local pickup only/i, (v) => v === "NOT_SPECIFIED");
+
+    const isStandard = (v) => v && v !== "NOT_SPECIFIED" && v !== "FREIGHT_RATE";
+    let r = await pickListboxEl(methodSelect, /standard shipping/i, isStandard);
+    if (!r.ok) return r;
+    const weight = () => {
+      const lb = Number(document.querySelector(S.ebayForm.weightLb)?.value || 0);
+      const oz = Number(document.querySelector(S.ebayForm.weightOz)?.value || 0);
+      return lb * 16 + oz;
+    };
+    if (!(await F.waitFor(() => weight() > 0, 4000))) {
+      return { ok: false, el: document.querySelector(S.ebayForm.weightLb), message: "eBay needs the package weight and size; enter them" };
+    }
+    const wantCost = DELIVERY.shippingCost === "calculated" ? "ACTUAL_RATE" : "FLAT_RATE";
+    r = await pickListboxEl(costSelect, wantCost === "ACTUAL_RATE" ? /calculated/i : /flat/i, (v) => v === wantCost);
+    if (!r.ok) return r;
+    if (DELIVERY.shippingCost === "flat") {
+      const cost = await F.waitFor(() => document.querySelector(S.ebayForm.flatShippingCost), 5000);
+      if (!cost) return { ok: false, message: "flat shipping cost field not found" };
+      F.setValue(cost, Number(DELIVERY.flatShippingCost || 0).toFixed(2));
+      await F.settle(600, 4000);
+    }
+    r = await setCheckbox(S.ebayForm.freeShipping, DELIVERY.shippingCost === "free", "free shipping");
+    if (!r.ok) return r;
+    r = await setCheckbox(S.ebayForm.addLocalPickup, DELIVERY.mode === "both", "local pickup");
+    if (!r.ok) return r;
+    const off = deliveryProblems();
+    return off.length ? { ok: false, el: methodSelect()?.parentElement?.querySelector("button"), message: off.join("; ") } : { ok: true };
+  }
+
+  async function setCheckbox(css, on, what) {
+    const box = await F.waitFor(() => document.querySelector(css), 4000);
+    if (!box) return on ? { ok: false, message: `${what} option not found` } : { ok: true };
+    if (box.checked !== on) { box.scrollIntoView({ block: "center" }); F.safeClick(box); }
+    await F.sleep(600);
+    await F.settle(600, 5000);
+    const again = document.querySelector(css);
+    return !!again?.checked === on ? { ok: true } : { ok: false, el: again, message: `couldn't turn ${what} ${on ? "on" : "off"}` };
+  }
+
+  /** What on eBay's form differs from this marketplace's delivery settings. */
+  function deliveryProblems() {
+    const out = [];
+    const method = methodSelect()?.value;
+    if (DELIVERY.mode === "pickup") {
+      if (method !== "NOT_SPECIFIED") out.push("delivery isn't local pickup only");
+      return out;
+    }
+    if (!method || method === "NOT_SPECIFIED" || method === "FREIGHT_RATE") out.push("shipping isn't set to standard shipping");
+    const cost = costSelect()?.value;
+    const wantCost = DELIVERY.shippingCost === "calculated" ? "ACTUAL_RATE" : "FLAT_RATE";
+    if (cost !== wantCost) out.push(`shipping cost type isn't ${DELIVERY.shippingCost}`);
+    if (DELIVERY.shippingCost === "flat") {
+      const v = Number(String(document.querySelector(S.ebayForm.flatShippingCost)?.value ?? "").replace(/[^0-9.]/g, ""));
+      if (v !== Number(DELIVERY.flatShippingCost || 0)) out.push(`flat shipping shows $${v}`);
+    }
+    if (!!document.querySelector(S.ebayForm.freeShipping)?.checked !== (DELIVERY.shippingCost === "free")) out.push("free shipping setting is off");
+    if (!!document.querySelector(S.ebayForm.addLocalPickup)?.checked !== (DELIVERY.mode === "both")) out.push("local pickup setting is off");
+    return out;
   }
 
   async function fillPhotos() {

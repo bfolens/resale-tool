@@ -123,7 +123,8 @@ describe("purchase matching", () => {
 });
 
 describe("eBay adapter", () => {
-  const settings = { ...DEFAULT_SETTINGS, pickupArea: "Mission", pickupZip: "94110" };
+  const pickupOnly = { ...DEFAULT_SETTINGS.platforms.ebay, delivery: "pickup" as const, footer: DEFAULT_SETTINGS.paymentFooter };
+  const settings = { ...DEFAULT_SETTINGS, pickupArea: "Mission", pickupZip: "94110", platforms: { ...DEFAULT_SETTINGS.platforms, ebay: pickupOnly } };
   const master = {
     title: "Sony WH-1000XM4 Wireless Noise Cancelling Over-Ear Headphones Black With Case And Cable Extra Words",
     description: "Works well. Light wear on the headband.",
@@ -149,7 +150,7 @@ describe("eBay adapter", () => {
   });
 
   it("blocks missing brand, photos and location", () => {
-    const l = ebay.map({ ...master, photoIds: [] }, baseItem({ brand: "" }), DEFAULT_SETTINGS);
+    const l = ebay.map({ ...master, photoIds: [] }, baseItem({ brand: "" }), { ...settings, pickupArea: "", pickupZip: "" });
     const fields = ebay.validate(l).filter((i) => i.level === "error").map((i) => i.field);
     expect(fields).toEqual(expect.arrayContaining(["Brand", "photos", "location"]));
   });
@@ -157,6 +158,32 @@ describe("eBay adapter", () => {
   it("warns when the description mentions shipping", () => {
     const l = ebay.map({ ...master, description: "Fast shipping available, works great." }, baseItem(), settings);
     expect(ebay.validate(l).some((i) => i.message.includes("shipping"))).toBe(true);
+  });
+
+  it("uses eBay's own settings: shipping, offers, price adjustment, footer", () => {
+    const ebayPrefs = { delivery: "both" as const, shippingCost: "flat" as const, flatShippingCost: 9.5, allowOffers: true, priceAdjustPct: 10, footer: "Ships in 2 days." };
+    const l = ebay.map(master, baseItem(), { ...DEFAULT_SETTINGS, platforms: { ...DEFAULT_SETTINGS.platforms, ebay: ebayPrefs } });
+    expect(l.price).toBe(132);
+    expect(l.allowOffers).toBe(true);
+    expect(l.delivery).toEqual({ mode: "both", shippingCost: "flat", flatShippingCost: 9.5 });
+    expect(l.fields.delivery).toBe("Shipping ($9.50 flat shipping) or local pickup");
+    expect(l.description).toContain("Ships in 2 days.");
+    expect(l.description).not.toContain("Local pickup only");
+    // Shipping is fine to mention when eBay ships.
+    const s = ebay.map({ ...master, description: "Fast shipping available, works great." }, baseItem(), { ...DEFAULT_SETTINGS, platforms: { ...DEFAULT_SETTINGS.platforms, ebay: ebayPrefs } });
+    expect(ebay.validate(s).some((i) => i.message.includes("shipping"))).toBe(false);
+    // Flat shipping needs an amount.
+    const noCost = ebay.map(master, baseItem(), { ...DEFAULT_SETTINGS, platforms: { ...DEFAULT_SETTINGS.platforms, ebay: { ...ebayPrefs, flatShippingCost: null } } });
+    expect(ebay.validate(noCost).some((i) => i.field === "delivery" && i.level === "error")).toBe(true);
+  });
+
+  it("defaults: eBay ships at calculated cost, Marketplace and Craigslist are pickup only", () => {
+    expect(DEFAULT_SETTINGS.platforms.ebay).toMatchObject({ delivery: "shipping", shippingCost: "calculated" });
+    expect(DEFAULT_SETTINGS.platforms.facebook.delivery).toBe("pickup");
+    expect(DEFAULT_SETTINGS.platforms.craigslist.delivery).toBe("pickup");
+    const l = ebay.map(master, baseItem(), DEFAULT_SETTINGS);
+    expect(l.fields.delivery).toBe("Shipping (calculated shipping)");
+    expect(ebay.validate(l).filter((i) => i.level === "error")).toEqual([]);
   });
 
   it("builds a sold-listings search URL tagged with the item id", () => {

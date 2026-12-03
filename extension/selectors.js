@@ -50,6 +50,11 @@ globalThis.RESALE_SELECTORS = {
     price: { css: ["input[name='price']"], labels: [/^item price/i, /^buy it now/i] },
     bestOffer: "input[name='bestOfferEnabled']",
     shippingType: "select[name='domesticShippingType']",
+    weightLb: "input[name='majorWeight']",
+    weightOz: "input[name='minorWeight']",
+    flatShippingCost: "input[name='domesticShippingPrice1']",
+    freeShipping: "input[name='freeShipping'][type='checkbox']",
+    addLocalPickup: "input[name='localPickup'][type='checkbox']",
     // The platform's own List it button: only ever highlighted, never clicked.
     postButton: { css: ["button[aria-label='List it']"], labels: [/^list it$/i] },
   },

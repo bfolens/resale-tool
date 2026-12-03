@@ -41,6 +41,12 @@ export function fitTitle(title: string, max: number): string {
   return (sp > max * 0.6 ? cut.slice(0, sp) : t.slice(0, max)).trim();
 }
 
+/** A marketplace's price after its percent adjustment, in whole dollars. */
+export function adjustPrice(price: number, pct: number): number {
+  if (!pct || !(price > 0)) return price;
+  return Math.max(1, Math.round(price * (1 + pct / 100)));
+}
+
 export function withFooter(description: string, footer: string): string {
   const d = description.trim();
   const f = footer.trim();

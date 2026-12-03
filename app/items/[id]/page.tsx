@@ -764,7 +764,7 @@ function PostStep({ v, act, busy, id, setNote, reload }: StepProps) {
                     Photos: {l.listing.photoIds.map((pid: string, i: number) => (
                       <a key={pid} href={`/api/photos/${pid}`} download={`photo-${i + 1}.jpg`} style={{ marginRight: 6 }}>{i + 1}</a>
                     ))}
-                    · Condition {l.listing.condition} · Local pickup only · {l.listing.location}
+                    · Condition {l.listing.condition} · {l.listing.fields?.delivery || "Local pickup only"}{l.listing.allowOffers ? " · offers on" : ""} · {l.listing.location}
                   </div>
                 </details>
                 <div className="row" style={{ marginTop: 8 }}>

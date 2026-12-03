@@ -200,7 +200,7 @@ export async function draftListing(facts: Record<string, unknown>): Promise<{ ti
     system:
       "You write honest, plain second-hand listings for a private seller. " +
       "Use ONLY the facts provided. Never invent specs, included accessories, defects, usage history, or reasons for selling. " +
-      "If a fact is missing, leave it out. Do not mention shipping; sales are local pickup only. Do not add payment terms; they are appended separately.",
+      "If a fact is missing, leave it out. Do not mention shipping, pickup or payment terms; each marketplace adds its own delivery and payment terms separately.",
     content: [{ type: "text", text: `Facts (JSON):\n${JSON.stringify(facts, null, 2)}\n\nWrite the title and description.` }],
     effort: "medium",
   });

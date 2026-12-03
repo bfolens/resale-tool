@@ -60,7 +60,7 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   assert(formUrl.searchParams.get("cond") === "3000", "searched, skipped the catalog match and chose Used");
 
   // Step 2 also starts on its own; the stand-in form has no price field after Buy It Now.
-  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 60000 }).catch(async (e) => {
+  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 150000 }).catch(async (e) => {
     console.log("panel:", await ebayTab.textContent("#resale-tool-panel").catch(() => "(none)"));
     throw e;
   });
@@ -82,7 +82,9 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
     desc: document.getElementById("se-rte-frame__summary").contentDocument.querySelector(".se-rte-editor__rich").innerText,
     fmt: document.querySelector("select[name=format]").value,
     offers: document.querySelector("input[name=bestOfferEnabled]").checked,
-    ship: document.querySelector("select[name=domesticShippingType]").value,
+    ship: [...document.querySelectorAll("select[name=domesticShippingType]")].map((s) => s.value).join(","),
+    freeShip: document.querySelector("input[name=freeShipping]").checked,
+    pickupToo: document.querySelector("input[name=localPickup]").checked,
     files: window.__uploaded || 0,
     submitted: !!window.__submitted,
     listOutline: document.getElementById("listit").style.outline,
@@ -92,10 +94,11 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   assert(vals.model === "WH-1000XM4", "model added as a custom value");
   assert(vals.type === "Over-Ear", "required Type filled from eBay's suggestions");
   assert(vals.color === "Black", "Color filled from the item's attributes");
-  assert(vals.desc.includes("No holds, no shipping"), "description typed into the editor, with footer");
+  assert(vals.desc.includes("wireless headphones in good condition"), "description typed into the editor");
   assert(vals.fmt === "FixedPrice", "Buy It Now selected");
   assert(!vals.offers, "offers turned off");
-  assert(vals.ship === "NOT_SPECIFIED", "delivery set to local pickup only");
+  assert(vals.ship === "ACTUAL_RATE,ACTUAL_RATE", "eBay's default settings: standard shipping, calculated cost");
+  assert(!vals.freeShip && !vals.pickupToo, "free shipping off, local pickup not added");
   assert(vals.files === 1, "photo uploaded (eBay-style counter went up; input emptied after)");
   assert(!vals.submitted, "List it was NOT clicked");
   assert(vals.listOutline.includes("solid"), "List it button highlighted for the user");

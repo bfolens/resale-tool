@@ -150,7 +150,7 @@ const handlers = {
       throw new Error(`The extension is set to ${appUrl} but the app is at ${msg.appUrl}. Fix it in the extension options.`);
     }
     const payload = await (await appFetch(`/api/ext/jobs/${encodeURIComponent(msg.jobId)}`)).json();
-    await setActive({ jobId: payload.jobId, payload, status: "running", completed: [] });
+    await setActive({ jobId: payload.jobId, payload, status: "running", completed: [], startedAt: Date.now() });
     await report(payload.jobId, { step: "opened", ok: true, status: "running", message: "Opened the marketplace in the browser" });
     // openTab false: the caller opens the marketplace page itself (used for testing in a given tab).
     if (msg.openTab !== false) await chrome.tabs.create({ url: payload.startUrl, active: true });
