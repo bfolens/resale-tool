@@ -23,6 +23,7 @@ globalThis.RESALE_SELECTORS = {
     },
     searchButton: { css: ["button.keyword-suggestion__button", "button[aria-label='Search']"], labels: [] },
     noMatch: { css: ["button.prelist-radix__next-action"], text: /continue without match/i },
+    categorySuggestion: ".category-picker__suggested-section button.se-field-card__body",
     conditionRadio: "input[type='radio'][name='condition']",
     conditionContinue: { css: ["button.condition-dialog-radix__continue-btn"], text: /continue to listing/i },
   },

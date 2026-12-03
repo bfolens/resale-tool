@@ -167,7 +167,7 @@
     const query = [L.brand, L.model].filter(Boolean).join(" ") || L.title;
     const say = (body, buttons = [stopButton]) => P.render({ title: "Resale tool: eBay, getting to the form", body, buttons });
     say(`Searching eBay for "${query}", then continuing without a catalog match and choosing "${L.condition}". Nothing is posted.`);
-    const deadline = Date.now() + 60000;
+    const deadline = Date.now() + 90000;
     let searched = false;
     let continued = false;
     // The pages change in place, so look at what's on screen until the form opens.
@@ -189,6 +189,16 @@
           say("Opening eBay's listing form…");
           return;
         }
+      }
+      // When eBay can't place the item it asks for a category first.
+      const cats = [...document.querySelectorAll(S.ebayPrelist.categorySuggestion)].filter(F.visible);
+      if (cats.length) {
+        const cat = pickCategory(cats);
+        await F.humanPause();
+        await report({ step: "prelist-category", ok: true, status: "running", message: F.text(cat) });
+        F.safeClick(cat);
+        await F.sleep(2000);
+        continue;
       }
       const noMatch = !continued && F.findButton(S.ebayPrelist.noMatch);
       if (noMatch) {
@@ -215,6 +225,20 @@
     }
     await report({ step: "prelist", ok: false, status: "running", message: "eBay's start pages didn't look as expected" });
     say("eBay's start pages didn't look as expected. Get to the listing form yourself (search, continue, pick the condition); filling starts there by itself.");
+  }
+
+  /** eBay's suggested category that shares the most words with ours, else its first suggestion. */
+  function pickCategory(cards) {
+    const words = (str) => new Set((str || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+    const ours = words([L.category, L.title].filter(Boolean).join(" "));
+    let best = cards[0];
+    let bestScore = 0;
+    for (const c of cards) {
+      const leaf = F.text(c).split(">").pop();
+      const score = [...words(leaf)].filter((w) => ours.has(w) || ours.has(w.replace(/s$/, ""))).length;
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    return best;
   }
 
   function labelOf(input) {
