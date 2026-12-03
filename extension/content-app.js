@@ -24,7 +24,7 @@
       return;
     }
     if (m.type === "startJob" && typeof m.jobId === "string") {
-      const res = await chrome.runtime.sendMessage({ type: "startJob", jobId: m.jobId, appUrl: location.origin });
+      const res = await chrome.runtime.sendMessage({ type: "startJob", jobId: m.jobId, appUrl: location.origin, openTab: m.openTab !== false });
       window.postMessage({ source: "resale-ext", type: res?.ok ? "jobStarted" : "jobError", jobId: m.jobId, error: res?.error }, location.origin);
     }
   });

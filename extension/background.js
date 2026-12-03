@@ -152,7 +152,8 @@ const handlers = {
     const payload = await (await appFetch(`/api/ext/jobs/${encodeURIComponent(msg.jobId)}`)).json();
     await setActive({ jobId: payload.jobId, payload, status: "running", completed: [] });
     await report(payload.jobId, { step: "opened", ok: true, status: "running", message: "Opened the marketplace in the browser" });
-    await chrome.tabs.create({ url: payload.startUrl, active: true });
+    // openTab false: the caller opens the marketplace page itself (used for testing in a given tab).
+    if (msg.openTab !== false) await chrome.tabs.create({ url: payload.startUrl, active: true });
     return {};
   },
 
