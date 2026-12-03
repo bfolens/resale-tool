@@ -333,7 +333,8 @@
     // eBay searches its value list as you type; results can take a second or two.
     const scope = box.closest("[class*='filter-menu'], [class*='menu']") || box.parentElement.parentElement.parentElement.parentElement;
     const exactOption = () => [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].find((o) => F.visible(o) && norm(F.text(o)) === norm(value));
-    const customButton = () => [...document.querySelectorAll(S.ebayForm.specificCustom)].find((c) => F.visible(c) && norm(F.text(c)) === norm(value));
+    // eBay's button reads "Add custom value" followed by what was typed.
+    const customButton = () => [...document.querySelectorAll(S.ebayForm.specificCustom)].find((c) => F.visible(c) && norm(F.text(c)).replace(/^addcustomvalue/, "") === norm(value));
     let target = (await F.waitFor(exactOption, 5000)) || (await F.waitFor(customButton, 1000));
     if (!target) {
       // eBay's value search sometimes misses the first keystrokes; type it again and wait longer.

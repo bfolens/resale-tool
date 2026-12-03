@@ -35,7 +35,7 @@ const specific = (name, current, options) => `
     onclick="this.nextElementSibling.style.display='block'">${current || name}</button>
   <div class="se-filter-menu-button__menu-container" style="display:none">
     <input type="text" name="search-box-attributes${name}" class="textbox__control" aria-label="Search or enter your own."
-      oninput="const c=this.parentElement; const v=this.value.toLowerCase(); c.querySelectorAll('[role=menuitemradio]').forEach(o=>o.style.display=o.textContent.toLowerCase().includes(v)?'block':'none'); const a=c.querySelector('.se-filter-menu-button__add-custom-value'); a.textContent=this.value; a.style.display=this.value?'block':'none';">
+      oninput="const c=this.parentElement; const v=this.value.toLowerCase(); c.querySelectorAll('[role=menuitemradio]').forEach(o=>o.style.display=o.textContent.toLowerCase().includes(v)?'block':'none'); const a=c.querySelector('.se-filter-menu-button__add-custom-value'); a.innerHTML='<span>Add custom value</span>'+this.value; a.style.display=this.value?'block':'none';">
     ${options.map((o) => `<div role="menuitemradio" onclick="pick(this,'${name}')">${o}</div>`).join("")}
     <button type="button" class="se-filter-menu-button__add-custom-value" style="display:none" onclick="pick(this,'${name}')"></button>
   </div>
@@ -54,7 +54,7 @@ const listbox = (name, options, selected) => `
 exports.form = ({ withPrice = true } = {}) => `<!doctype html><html><head><script>
 function pick(el, name) {
   const btn = document.querySelector('button[name="attributes.' + name + '"]');
-  btn.textContent = el.textContent;
+  btn.textContent = el.textContent.replace(/^Add custom value/, '');
   el.closest('.se-filter-menu-button__menu-container').style.display = 'none';
 }
 function choose(el, name) {
