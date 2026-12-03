@@ -25,6 +25,9 @@ globalThis.RESALE_SELECTORS = {
     noMatch: { css: ["button.prelist-radix__next-action"], text: /continue without match/i },
     categorySuggestion: ".category-picker__suggested-section button.se-field-card__body",
     conditionRadio: "input[type='radio'][name='condition']",
+    conditionGrade: "button.condition-button",
+    conditionGradeLabel: ".bold-text",
+    conditionGradeContinue: { css: ["button.prelist-radix__condition-grading-cta"], text: /^continue$/i },
     conditionContinue: { css: ["button.condition-dialog-radix__continue-btn"], text: /continue to listing/i },
   },
   ebayForm: {

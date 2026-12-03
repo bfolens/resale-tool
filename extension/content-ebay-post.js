@@ -21,7 +21,7 @@
     like_new: [/like new/i, /excellent/i, /^used$/i, /^pre-owned/i],
     good: [/^used$/i, /^pre-owned$/i, /good/i, /^pre-owned/i],
     fair: [/^used$/i, /^pre-owned$/i, /fair/i, /acceptable/i, /^pre-owned/i],
-    for_parts: [/for parts/i, /not working/i],
+    for_parts: [/for parts/i, /not working/i, /fair/i],
   };
   const wantedCondition = CONDITION[L.conditionKey] || CONDITION.good;
 
@@ -179,6 +179,28 @@
     let continued = false;
     // The pages change in place, so look at what's on screen until the form opens.
     while (Date.now() < deadline) {
+      // Clothing and shoes get a full "Select condition" page of buttons instead of a dialog.
+      const grades = [...document.querySelectorAll(S.ebayPrelist.conditionGrade)].filter(F.visible);
+      if (grades.length) {
+        const gradeLabel = (g) => F.text(g.querySelector(S.ebayPrelist.conditionGradeLabel) || g);
+        let grade = null;
+        for (const re of wantedCondition) { grade = grades.find((g) => re.test(gradeLabel(g))); if (grade) break; }
+        if (!grade) {
+          await report({ step: "prelist-condition", ok: false, status: "running", message: `No condition like "${L.condition}" offered` });
+          say(`Pick the condition yourself (eBay doesn't offer "${L.condition}" here), then press Continue.`);
+          return;
+        }
+        if (grade.getAttribute("aria-pressed") !== "true") F.safeClick(grade);
+        const next = await F.waitFor(() => { const b = F.findButton(S.ebayPrelist.conditionGradeContinue); return b && !b.disabled ? b : null; }, 3000);
+        if (next) {
+          await report({ step: "prelist-condition", ok: true, status: "running", message: gradeLabel(grade) });
+          F.safeClick(next);
+          say("Opening eBay's listing form…");
+          return;
+        }
+        await F.sleep(700);
+        continue;
+      }
       const radios = [...document.querySelectorAll(S.ebayPrelist.conditionRadio)].filter(F.visible);
       if (radios.length) {
         const radio = pickConditionRadio(radios);
