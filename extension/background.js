@@ -157,6 +157,14 @@ const handlers = {
     return {};
   },
 
+  /** Asks the app to pick values for required fields the draft doesn't cover. */
+  async specifics(msg) {
+    const job = await getActive();
+    if (!job || job.jobId !== msg.jobId) throw new Error("No active job");
+    const r = await appFetch(`/api/ext/jobs/${encodeURIComponent(msg.jobId)}/specifics`, { method: "POST", body: JSON.stringify({ fields: msg.fields }) });
+    return { values: (await r.json()).values || {} };
+  },
+
   async getActive() {
     return { job: await getActive() };
   },

@@ -205,3 +205,38 @@ export async function draftListing(facts: Record<string, unknown>): Promise<{ ti
     effort: "medium",
   });
 }
+
+// ---------- F7: marketplace-required item specifics ----------
+
+const SpecificsSchema = z.object({
+  values: z.array(
+    z.object({
+      name: z.string().describe("The field name, exactly as given"),
+      value: z.string().describe("One of the listed options, copied exactly, when one fits; otherwise a short value; empty string if unsure"),
+    }),
+  ),
+});
+
+/**
+ * Picks values for marketplace fields the listing form requires but the draft
+ * doesn't cover (e.g. a lens "Focus Type"). Uses the item's facts and general
+ * product knowledge about this exact model; empty when it can't tell.
+ */
+export async function chooseSpecifics(
+  facts: Record<string, unknown>,
+  fields: { name: string; options: string[] }[],
+): Promise<Record<string, string>> {
+  const out = await structured({
+    schema: SpecificsSchema,
+    system:
+      "You fill required item-specific fields on a marketplace listing form for a private seller. " +
+      "Use the item's facts and well-known specifications of this exact product model. " +
+      "Prefer one of the listed options, copied exactly. If none fits but the answer is a plain fact about the model, give a short value. " +
+      "Never guess about this particular unit's condition, accessories or history. If you are not reasonably sure, return an empty string.",
+    content: [{ type: "text", text: `Item facts (JSON):\n${JSON.stringify(facts, null, 2)}\n\nFields to fill (JSON):\n${JSON.stringify(fields, null, 2)}` }],
+    effort: "low",
+    maxTokens: 4000,
+  });
+  const wanted = new Set(fields.map((f) => f.name));
+  return Object.fromEntries(out.values.filter((v) => wanted.has(v.name) && v.value.trim()).map((v) => [v.name, v.value.trim()]));
+}

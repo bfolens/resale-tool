@@ -373,11 +373,43 @@
       const r = await fillSpecific(name, String(v));
       if (r.ok) applied.push(name);
     }
-    const missing = requiredSpecifics().filter((n) => !specificValue(n));
+    let missing = requiredSpecifics().filter((n) => !specificValue(n));
+    if (missing.length) {
+      // Still empty: show the app eBay's choices for each and let it pick from the item's facts.
+      const fields = [];
+      for (const name of missing) fields.push({ name, options: await specificOptions(name) });
+      const res = await send({ type: "specifics", jobId: job.jobId, fields }).catch(() => null);
+      for (const [name, value] of Object.entries(res?.ok ? res.values : {})) {
+        if (!missing.includes(name) || specificValue(name)) continue;
+        const r = await fillSpecific(name, String(value));
+        if (r.ok) applied.push(name);
+      }
+      missing = requiredSpecifics().filter((n) => !specificValue(n));
+    }
     if (missing.length) {
       return { ok: false, el: document.querySelector(S.ebayForm.specificButton(missing[0])), message: `eBay requires ${missing.join(", ")}` };
     }
     return { ok: true, note: applied.length ? `filled: ${applied.join(", ")}` : undefined };
+  }
+
+  /** The values eBay offers for an item specific (opens its picker, reads, closes it). */
+  async function specificOptions(name) {
+    const btn = document.querySelector(S.ebayForm.specificButton(name));
+    if (!btn) return [];
+    btn.scrollIntoView({ block: "center" });
+    F.safeClick(btn);
+    const box = await F.waitFor(() => { const b = document.querySelector(S.ebayForm.specificSearch(name)); return b && F.visible(b) ? b : null; }, 3000);
+    if (!box) return [];
+    const scope = box.closest("[class*='filter-menu'], [class*='menu']") || box.parentElement.parentElement.parentElement.parentElement;
+    const read = () => [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].filter(F.visible).map((o) => F.text(o)).filter(Boolean);
+    await F.waitFor(() => read().length > 0, 3000);
+    const options = [...new Set(read())].slice(0, 60);
+    // Close it again so fillSpecific opens it fresh.
+    if (F.visible(box)) F.safeClick(btn);
+    await F.waitFor(() => !F.visible(box), 1500);
+    if (F.visible(box)) box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await F.sleep(300);
+    return options;
   }
 
   function specificValue(name) {

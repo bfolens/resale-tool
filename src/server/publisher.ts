@@ -1,5 +1,6 @@
 import { getAdapter } from "@/core/adapters";
 import type { PlatformId, PostJob, PostJobStatus, PostJobStep } from "@/core/types";
+import { chooseSpecifics } from "./ai";
 import * as repo from "./repo";
 import { BadRequest, NotFound, mustItem, platformListings } from "./service";
 
@@ -113,4 +114,28 @@ function mustJob(id: string): PostJob {
   const j = repo.getPostJob(id);
   if (!j) throw new NotFound("Job not found");
   return j;
+}
+
+/** Values for required marketplace fields the draft didn't cover (asked by the extension mid-fill). */
+export async function suggestSpecifics(jobId: string, fields: { name: string; options: string[] }[]) {
+  const job = mustJob(jobId);
+  if (FINAL.includes(job.status)) throw new BadRequest(`This job is ${job.status}.`);
+  const item = mustItem(job.itemId);
+  const clean = (fields || [])
+    .filter((f) => f && typeof f.name === "string" && f.name.trim())
+    .slice(0, 12)
+    .map((f) => ({ name: f.name.slice(0, 80), options: (Array.isArray(f.options) ? f.options : []).filter((o) => typeof o === "string").slice(0, 60).map((o) => o.slice(0, 80)) }));
+  if (!clean.length) return { values: {} };
+  const facts = {
+    brand: item.brand,
+    model: item.model,
+    category: item.category,
+    attributes: item.attributes,
+    releaseYear: item.releaseYear,
+    title: item.master?.title,
+    description: item.master?.description,
+  };
+  const values = await chooseSpecifics(facts, clean);
+  repo.audit(item.id, "post.specifics", { jobId, platform: job.platform, values });
+  return { values };
 }
