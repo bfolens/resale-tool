@@ -265,8 +265,10 @@
 
   /** Item specifics: open the picker, search, pick the matching option or add our own value. */
   async function fillSpecific(name, value) {
-    const btn = document.querySelector(S.ebayForm.specificButton(name));
-    if (!btn) return { ok: false, message: `no ${name} field in this category` };
+    // eBay redraws the specifics after each pick, so the field can be gone for a moment.
+    await F.settle(800, 5000);
+    const btn = await F.waitFor(() => { const b = document.querySelector(S.ebayForm.specificButton(name)); return b && F.visible(b) ? b : null; }, 6000);
+    if (!btn) return { ok: true, note: `eBay doesn't ask for ${name} in this category` };
     const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
     const current = F.text(btn);
     if (current && current !== name && (norm(current) === norm(value) || norm(current).includes(norm(value)))) return { ok: true, note: `eBay already has "${current}"` };
