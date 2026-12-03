@@ -334,7 +334,14 @@
     const scope = box.closest("[class*='filter-menu'], [class*='menu']") || box.parentElement.parentElement.parentElement.parentElement;
     const exactOption = () => [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].find((o) => F.visible(o) && norm(F.text(o)) === norm(value));
     const customButton = () => [...document.querySelectorAll(S.ebayForm.specificCustom)].find((c) => F.visible(c) && norm(F.text(c)) === norm(value));
-    const target = (await F.waitFor(exactOption, 4000)) || (await F.waitFor(customButton, 2000));
+    let target = (await F.waitFor(exactOption, 5000)) || (await F.waitFor(customButton, 1000));
+    if (!target) {
+      // eBay's value search sometimes misses the first keystrokes; type it again and wait longer.
+      F.setValue(box, "", { blur: false });
+      await F.sleep(300);
+      F.setValue(box, value, { blur: false });
+      target = (await F.waitFor(exactOption, 8000)) || (await F.waitFor(customButton, 2000));
+    }
     if (!target) return { ok: false, el: btn, message: `couldn't choose "${value}"` };
     F.safeClick(target);
     const now = await F.waitFor(() => {

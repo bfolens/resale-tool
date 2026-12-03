@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Resale tool helper",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Reads sold prices from marketplace searches (in a background window when the app asks) and fills listing forms for you to review. Never clicks Post.",
   "permissions": ["storage", "tabs"],
   "host_permissions": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
