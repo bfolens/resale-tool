@@ -95,6 +95,13 @@ const handlers = {
     return { photos: out };
   },
 
+  async pair(msg) {
+    // Only accepted from the app's own pages (content-app.js runs nowhere else).
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):3000$/.test(msg.appUrl || "")) throw new Error("Unexpected app address");
+    await chrome.storage.local.set({ appUrl: msg.appUrl, token: msg.token });
+    return {};
+  },
+
   async ping() {
     await appFetch("/api/ext/ping");
     return {};
@@ -105,8 +112,9 @@ async function report(jobId, body) {
   await appFetch(`/api/ext/jobs/${encodeURIComponent(jobId)}`, { method: "POST", body: JSON.stringify(body) });
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const h = handlers[msg?.type];
+  if (msg?.type === "pair" && !/^http:\/\/(localhost|127\.0\.0\.1):3000\//.test(sender.url || "")) return false;
   if (!h) return false;
   h(msg)
     .then((r) => reply({ ok: true, ...r }))

@@ -7,6 +7,8 @@ export default function SettingsPage() {
   const [v, setV] = useState<any>(null);
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState("");
+  const [key, setKey] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
 
   useEffect(() => {
     api("/api/settings").then((r) => {
@@ -60,7 +62,39 @@ export default function SettingsPage() {
           <tbody>
             <tr>
               <td>Claude API</td>
-              <td>{v.claude.configured ? <span className="ok">API key set</span> : <span className="muted">No ANTHROPIC_API_KEY; using an <code>ant auth login</code> profile if you have one</span>}</td>
+              <td>
+                {v.claude.source === "env" && <span className="ok">Using the key from .env.local</span>}
+                {v.claude.source === "settings" && (
+                  <span className="row">
+                    <span className="ok">Key saved (encrypted)</span>
+                    <button className="small" onClick={async () => { await api("/api/settings/claude-key", { method: "DELETE" }); location.reload(); }}>Remove</button>
+                  </span>
+                )}
+                {!v.claude.source && (
+                  <div className="row">
+                    <input type="password" style={{ flex: 1, minWidth: 220 }} placeholder="sk-ant-… (or sign in with ant auth login)" value={key} onChange={(e) => setKey(e.target.value)} />
+                    <button
+                      className="small primary"
+                      disabled={!key || keyBusy}
+                      onClick={async () => {
+                        setKeyBusy(true);
+                        try {
+                          await api("/api/settings/claude-key", { method: "PUT", json: { key } });
+                          setKey("");
+                          setMsg("Claude API key checked and saved.");
+                          setV(await api("/api/settings"));
+                        } catch (e: any) {
+                          setMsg(e.message);
+                        } finally {
+                          setKeyBusy(false);
+                        }
+                      }}
+                    >
+                      {keyBusy ? "Checking…" : "Save key"}
+                    </button>
+                  </div>
+                )}
+              </td>
             </tr>
             <tr>
               <td>Gmail (read-only)</td>
@@ -79,7 +113,7 @@ export default function SettingsPage() {
             </tr>
             <tr>
               <td>Browser extension</td>
-              <td>{v.extension.configured ? <span className="ok">Token set; paste the same EXTENSION_TOKEN in the extension options</span> : <span className="warn">Set EXTENSION_TOKEN in .env.local</span>}</td>
+              <td>{v.extension.configured ? <span className="ok">Ready. The extension pairs itself when you open this app with it installed.</span> : <span className="warn">Set EXTENSION_TOKEN in .env.local</span>}</td>
             </tr>
           </tbody>
         </table>

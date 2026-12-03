@@ -2,6 +2,13 @@
 // extension (window.postMessage -> background) and tells the app it's installed.
 (() => {
   document.documentElement.dataset.resaleExtension = chrome.runtime.getManifest().version;
+
+  // Pair automatically: read the app's extension token from this same origin
+  // and hand it to the extension, so there's nothing to paste in its options.
+  fetch("/api/ext/pair", { headers: { "X-Resale-Pair": "1" }, cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((b) => b?.token && chrome.runtime.sendMessage({ type: "pair", token: b.token, appUrl: location.origin }))
+    .catch(() => {});
   window.addEventListener("message", async (e) => {
     if (e.source !== window || e.origin !== location.origin) return;
     const m = e.data;

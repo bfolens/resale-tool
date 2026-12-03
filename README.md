@@ -41,7 +41,7 @@ npm run dev                  # http://localhost:3000
 
 `.env.local`:
 
-- **Claude**: set `ANTHROPIC_API_KEY`, or run `ant auth login` once (`ant auth login   # or set ANTHROPIC_API_KEY`).
+- **Claude**: easiest is to paste a key in the app under **Settings → Claude API** (checked, then stored encrypted). Or set `ANTHROPIC_API_KEY` here, or run `ant auth login` once (`ant auth login   # or set ANTHROPIC_API_KEY`). Keys: https://platform.claude.com/settings/keys
 - **APP_SECRET**: `openssl rand -hex 32`. Encrypts the Gmail token at rest.
 - **Gmail** (optional, for purchase lookup): in Google Cloud console create a project, enable the Gmail API, set up the OAuth consent screen (External, add yourself as a test user), then create an OAuth client of type *Web application* with redirect URI `http://localhost:3000/api/gmail/callback`. Put its ID and secret in `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, then use **Settings → Connect Gmail**. Scope is `gmail.readonly` only.
 - **EXTENSION_TOKEN**: `openssl rand -hex 16`.
@@ -51,7 +51,7 @@ Then in **Settings**, set your pickup area (neighborhood, never your street addr
 ### Chrome extension
 
 1. Open `chrome://extensions`, turn on Developer mode, **Load unpacked**, pick the `extension/` folder. (After pulling a new version, press the reload icon on the extension.)
-2. Click the extension icon, set the app address (`http://localhost:3000`), paste the same `EXTENSION_TOKEN`, and press **Test connection**.
+2. Open the app (http://localhost:3000) once: the extension pairs itself with the app automatically. The extension's options page has **Test connection** to check.
 3. On an item's Price step, click **Open eBay sold listings**. eBay only shows sold results when you are signed in. A small panel appears bottom-right; click **Send comps**.
 
 For comps, the extension only reads search results on pages you open from the app (it ignores any eBay page without the app's `#resale-item=` tag) and never clicks anything on eBay. Selectors live in `extension/selectors.js` so a layout change is a one-file fix; they were checked against live eBay search results on 2026-12-03.

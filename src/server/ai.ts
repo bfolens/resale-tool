@@ -2,6 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { CONDITIONS, type Identification } from "@/core/types";
+import { decrypt } from "./crypto";
+import { getSecret } from "./repo";
 
 // All model calls live here. Only photos, item text and the receipt snippets
 // needed for a match are ever sent (FSD privacy rules); never a whole inbox.
@@ -9,10 +11,41 @@ import { CONDITIONS, type Identification } from "@/core/types";
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 
 let client: Anthropic | null = null;
+let clientKey: string | undefined;
+
+/** Key saved in Settings (encrypted at rest), if any. */
+export function storedClaudeKey(): string | undefined {
+  const blob = getSecret("claude.api_key");
+  if (!blob) return undefined;
+  try {
+    return decrypt(blob);
+  } catch {
+    return undefined;
+  }
+}
+
 function anthropic(): Anthropic {
-  // Zero-arg constructor resolves ANTHROPIC_API_KEY or an `ant auth login` profile.
-  client ??= new Anthropic();
+  // ANTHROPIC_API_KEY in the environment wins; else the key saved in Settings;
+  // else the zero-arg constructor's own lookup (e.g. an `ant auth login` profile).
+  const key = process.env.ANTHROPIC_API_KEY || storedClaudeKey();
+  if (!client || key !== clientKey) {
+    client = key ? new Anthropic({ apiKey: key }) : new Anthropic();
+    clientKey = key;
+  }
   return client;
+}
+
+/** Cheap check that a key works (lists models; no tokens spent). */
+export async function checkClaudeKey(key: string): Promise<string | null> {
+  try {
+    await new Anthropic({ apiKey: key, maxRetries: 0 }).models.list({ limit: 1 });
+    return null;
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) return "That key was rejected by the Claude API.";
+    if (e instanceof Anthropic.APIConnectionError) return "Could not reach the Claude API to check the key.";
+    if (e instanceof Anthropic.APIError) return `Claude API error ${e.status}: ${e.message}`;
+    return e instanceof Error ? e.message : "Could not check the key.";
+  }
 }
 
 export class AiError extends Error {}
@@ -38,12 +71,12 @@ async function structured<T extends z.ZodType>(opts: {
     });
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError)
-      throw new AiError("Claude API credentials are missing or invalid. Set ANTHROPIC_API_KEY or run `ant auth login`.");
+      throw new AiError("The Claude API key is missing or invalid. Check it in Settings.");
     if (e instanceof Anthropic.RateLimitError) throw new AiError("Claude API rate limit hit; try again in a minute.");
     if (e instanceof Anthropic.APIConnectionError) throw new AiError("Could not reach the Claude API.");
     if (e instanceof Anthropic.APIError) throw new AiError(`Claude API error ${e.status}: ${e.message}`);
     if (e instanceof Error && /authentication method/i.test(e.message))
-      throw new AiError("No Claude API credentials. Set ANTHROPIC_API_KEY in .env.local, or run `ant auth login`.");
+      throw new AiError("No Claude API key yet. Add it in Settings.");
     throw e;
   }
   if (res.stop_reason === "refusal") throw new AiError("The model declined this request.");
