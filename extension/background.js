@@ -7,7 +7,20 @@ async function config() {
   return { appUrl: appUrl.replace(/\/$/, ""), token };
 }
 
-async function appFetch(path, init = {}) {
+/** Fetches the app's token directly (the app answers only its own extension). */
+async function repair(appUrl) {
+  try {
+    const r = await fetch(`${appUrl}/api/ext/pair`, { headers: { "X-Resale-Pair": "1" }, cache: "no-store" });
+    const b = r.ok ? await r.json() : null;
+    if (b?.token) {
+      await chrome.storage.local.set({ token: b.token });
+      return b.token;
+    }
+  } catch {}
+  return null;
+}
+
+async function appFetch(path, init = {}, retried = false) {
   const { appUrl, token } = await config();
   let r;
   try {
@@ -15,6 +28,7 @@ async function appFetch(path, init = {}) {
   } catch {
     throw new Error(`App not reachable at ${appUrl}. Is it running?`);
   }
+  if (r.status === 401 && !retried && (await repair(appUrl))) return appFetch(path, init, true);
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
     throw new Error(body.error || `HTTP ${r.status}`);
