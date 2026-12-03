@@ -1,0 +1,76 @@
+import type { Condition, Item, MasterListing, PlatformListing, Settings, ValidationIssue } from "../types";
+import { fitTitle, withFooter, type PlatformAdapter } from "./types";
+
+// eBay's generic condition names. Some categories use finer grades
+// ("Pre-owned - Excellent"); the fill script (M2) picks the closest one on the page.
+const EBAY_CONDITION: Record<Condition, string> = {
+  new: "New",
+  like_new: "Open box",
+  good: "Used",
+  fair: "Used",
+  for_parts: "For parts or not working",
+};
+
+// eBay search filter: LH_ItemCondition codes.
+const EBAY_CONDITION_FILTER: Record<Condition, string> = {
+  new: "1000",
+  like_new: "1500|3000",
+  good: "3000",
+  fair: "3000",
+  for_parts: "7000",
+};
+
+export const ebay: PlatformAdapter = {
+  id: "ebay",
+  name: "eBay",
+  available: true,
+  titleMax: 80,
+  photoMax: 24,
+
+  map(master: MasterListing, item: Item, settings: Settings): PlatformListing {
+    const fields: Record<string, string> = {
+      format: "Buy It Now",
+      delivery: "Local pickup only",
+      Brand: item.brand ?? "",
+      Model: item.model ?? "",
+    };
+    for (const [k, v] of Object.entries(master.attributes)) if (v && !(k in fields)) fields[k] = v;
+    return {
+      platform: "ebay",
+      title: fitTitle(master.title, 80),
+      description: withFooter(master.description, settings.paymentFooter),
+      price: master.price,
+      category: master.category,
+      condition: EBAY_CONDITION[master.condition],
+      fields,
+      photoIds: master.photoIds.slice(0, 24),
+      location: [settings.pickupArea, settings.pickupZip].filter(Boolean).join(", "),
+    };
+  },
+
+  validate(l: PlatformListing): ValidationIssue[] {
+    const out: ValidationIssue[] = [];
+    if (!l.title.trim()) out.push({ level: "error", field: "title", message: "Title is required." });
+    if (l.title.length > 80) out.push({ level: "error", field: "title", message: `Title is ${l.title.length} characters; eBay allows 80.` });
+    if (!(l.price > 0)) out.push({ level: "error", field: "price", message: "Price must be above zero." });
+    if (l.photoIds.length === 0) out.push({ level: "error", field: "photos", message: "eBay needs at least one photo." });
+    if (!l.fields.Brand) out.push({ level: "error", field: "Brand", message: "Item specific Brand is required." });
+    if (!l.fields.Model) out.push({ level: "warning", field: "Model", message: "Most categories require item specific Model." });
+    if (!l.location) out.push({ level: "error", field: "location", message: "Set your pickup area and ZIP in Settings." });
+    if (!l.category) out.push({ level: "warning", field: "category", message: "No category; you will pick it on eBay's form." });
+    if (l.description.length < 40) out.push({ level: "warning", field: "description", message: "Description is very short." });
+    const shipping = l.description.split(/[.!?\n]/).some((s) => /\bship(ping|s|ped)?\b/i.test(s) && !/\bno shipping\b|\bnot ship|\bwon'?t ship|\bdoes not ship/i.test(s));
+    if (shipping)
+      out.push({ level: "warning", field: "description", message: "Description mentions shipping; listings are local pickup only." });
+    return out;
+  },
+
+  compsSearchUrl(item: Item): string | null {
+    const q = [item.brand, item.model].filter(Boolean).join(" ").trim();
+    if (!q) return null;
+    const p = new URLSearchParams({ _nkw: q, LH_Sold: "1", LH_Complete: "1", _sop: "13", _ipg: "120" });
+    if (item.condition) p.set("LH_ItemCondition", EBAY_CONDITION_FILTER[item.condition]);
+    // The hash tells the extension which item these comps belong to.
+    return `https://www.ebay.com/sch/i.html?${p.toString()}#resale-item=${encodeURIComponent(item.id)}`;
+  },
+};

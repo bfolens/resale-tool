@@ -1,0 +1,168 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import { CONDITIONS, type Identification } from "@/core/types";
+
+// All model calls live here. Only photos, item text and the receipt snippets
+// needed for a match are ever sent (FSD privacy rules); never a whole inbox.
+
+const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
+
+let client: Anthropic | null = null;
+function anthropic(): Anthropic {
+  // Zero-arg constructor resolves ANTHROPIC_API_KEY or an `ant auth login` profile.
+  client ??= new Anthropic();
+  return client;
+}
+
+export class AiError extends Error {}
+
+async function structured<T extends z.ZodType>(opts: {
+  schema: T;
+  system: string;
+  content: Anthropic.Beta.BetaContentBlockParam[];
+  effort: "low" | "medium" | "high";
+  maxTokens?: number;
+}): Promise<z.infer<T>> {
+  let res;
+  try {
+    res = await anthropic().beta.messages.parse({
+      model: MODEL,
+      max_tokens: opts.maxTokens ?? 16000,
+      // Server-side fallback: if a safety classifier declines, the API retries on a fallback model.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: opts.effort, format: betaZodOutputFormat(opts.schema) },
+      system: opts.system,
+      messages: [{ role: "user", content: opts.content }],
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError)
+      throw new AiError("Claude API credentials are missing or invalid. Set ANTHROPIC_API_KEY or run `ant auth login`.");
+    if (e instanceof Anthropic.RateLimitError) throw new AiError("Claude API rate limit hit; try again in a minute.");
+    if (e instanceof Anthropic.APIConnectionError) throw new AiError("Could not reach the Claude API.");
+    if (e instanceof Anthropic.APIError) throw new AiError(`Claude API error ${e.status}: ${e.message}`);
+    if (e instanceof Error && /authentication method/i.test(e.message))
+      throw new AiError("No Claude API credentials. Set ANTHROPIC_API_KEY in .env.local, or run `ant auth login`.");
+    throw e;
+  }
+  if (res.stop_reason === "refusal") throw new AiError("The model declined this request.");
+  if (res.stop_reason === "max_tokens") throw new AiError("The model's answer was cut off; try again.");
+  if (!res.parsed_output) throw new AiError("The model returned an answer that did not match the expected format.");
+  return res.parsed_output as z.infer<T>;
+}
+
+// ---------- F2: identification ----------
+
+const IdentifySchema = z.object({
+  brand: z.string().describe("Manufacturer brand, empty string if unknown"),
+  model: z.string().describe("Exact model name/number. Prefer text read from a label, model plate or barcode."),
+  category: z.string().describe("Short resale category, e.g. 'Over-ear headphones', 'Stand mixer'"),
+  attributes: z.array(z.object({ name: z.string(), value: z.string() })).describe("Visible key attributes: color, size, capacity, material..."),
+  condition: z.enum(CONDITIONS),
+  condition_notes: z.string().describe("Visible wear or defects only; empty if none visible"),
+  label_text: z.string().describe("Verbatim model number / label / barcode digits read from the photos, empty if none"),
+  confidence: z.number().describe("0 to 1: how sure you are about brand AND exact model together"),
+  reasoning: z.string().describe("One sentence: what evidence identified the model"),
+});
+
+export async function identifyItem(photosB64: string[], notes: string): Promise<Identification & { reasoning: string }> {
+  const content: Anthropic.Beta.BetaContentBlockParam[] = photosB64.map((data) => ({
+    type: "image" as const,
+    source: { type: "base64" as const, media_type: "image/jpeg" as const, data },
+  }));
+  content.push({
+    type: "text",
+    text:
+      `Identify this item for a resale listing. ${photosB64.length} photo(s) of the same physical item.` +
+      (notes ? `\nSeller's note: ${notes}` : "") +
+      `\n\nRules: read any visible label, model number or barcode and prefer it over visual guesses. ` +
+      `Do not guess a precise model number you cannot see or are not confident about: give the model family and lower the confidence. ` +
+      `Condition is only what is visible (new = sealed/unused).`,
+  });
+  const r = await structured({
+    schema: IdentifySchema,
+    system: "You identify second-hand items from photos for their owner, accurately and conservatively.",
+    content,
+    effort: "medium",
+  });
+  return {
+    brand: r.brand.trim(),
+    model: r.model.trim(),
+    category: r.category.trim(),
+    attributes: Object.fromEntries(r.attributes.filter((a) => a.name && a.value).map((a) => [a.name, a.value])),
+    condition: r.condition,
+    conditionNotes: r.condition_notes.trim(),
+    labelText: r.label_text.trim(),
+    confidence: Math.max(0, Math.min(1, r.confidence)),
+    reasoning: r.reasoning,
+  };
+}
+
+// ---------- F3: reading receipt emails ----------
+
+const ReceiptSchema = z.object({
+  emails: z.array(
+    z.object({
+      index: z.number().describe("Index of the email in the input list"),
+      is_purchase_of_item: z.number().describe("0 to 1: likelihood this email confirms buying THIS item (not a different model, accessory, return or marketing)"),
+      product_name: z.string().nullable(),
+      retailer: z.string().nullable(),
+      order_date: z.string().nullable().describe("YYYY-MM-DD"),
+      price_paid: z.number().nullable().describe("Price of this item line in USD before tax, not the order total if other items are present"),
+      tax: z.number().nullable(),
+      order_number: z.string().nullable(),
+      serial: z.string().nullable(),
+      warranty_end: z.string().nullable().describe("YYYY-MM-DD if stated"),
+    }),
+  ),
+});
+
+export interface ReceiptInput {
+  subject: string;
+  from: string;
+  date: string;
+  excerpt: string; // already trimmed to the relevant part
+}
+
+export type ReceiptReading = z.infer<typeof ReceiptSchema>["emails"][number];
+
+export async function readReceipts(item: { brand?: string; model?: string; category?: string }, emails: ReceiptInput[]): Promise<ReceiptReading[]> {
+  if (emails.length === 0) return [];
+  const list = emails
+    .map((e, i) => `<email index="${i}">\nFrom: ${e.from}\nDate: ${e.date}\nSubject: ${e.subject}\n${e.excerpt}\n</email>`)
+    .join("\n\n");
+  const r = await structured({
+    schema: ReceiptSchema,
+    system: "You extract purchase facts from order emails. Only report what the email states; use null for anything absent.",
+    content: [
+      {
+        type: "text",
+        text:
+          `Item being sold: brand "${item.brand ?? ""}", model "${item.model ?? ""}", category "${item.category ?? ""}".\n` +
+          `For each email below, judge whether it is the order/receipt for this item and extract the facts.\n\n${list}`,
+      },
+    ],
+    effort: "low",
+  });
+  return r.emails;
+}
+
+// ---------- F5: listing draft ----------
+
+const DraftSchema = z.object({
+  title: z.string().describe("Listing title, max 80 characters, brand and model first, no emojis or ALL CAPS"),
+  description: z.string().describe("Plain-text description, 3 short paragraphs or fewer"),
+});
+
+export async function draftListing(facts: Record<string, unknown>): Promise<{ title: string; description: string }> {
+  return structured({
+    schema: DraftSchema,
+    system:
+      "You write honest, plain second-hand listings for a private seller. " +
+      "Use ONLY the facts provided. Never invent specs, included accessories, defects, usage history, or reasons for selling. " +
+      "If a fact is missing, leave it out. Do not mention shipping; sales are local pickup only. Do not add payment terms; they are appended separately.",
+    content: [{ type: "text", text: `Facts (JSON):\n${JSON.stringify(facts, null, 2)}\n\nWrite the title and description.` }],
+    effort: "medium",
+  });
+}

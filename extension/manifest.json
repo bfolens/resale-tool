@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Resale tool helper",
+  "version": "0.1.0",
+  "description": "Reads comparable listings from marketplace pages you open and sends them to your Resale tool. Never posts anything.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "action": { "default_title": "Resale tool helper", "default_popup": "options.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.ebay.com/sch/*"],
+      "js": ["selectors.js", "content-ebay.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,569 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { api, money, STATUS_LABEL } from "@/ui/api";
+
+const CONDITIONS: [string, string][] = [
+  ["new", "New"],
+  ["like_new", "Like new"],
+  ["good", "Good"],
+  ["fair", "Fair"],
+  ["for_parts", "For parts / not working"],
+];
+
+type View = any;
+
+export default function ItemPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [v, setV] = useState<View | null>(null);
+  const [busy, setBusy] = useState<string>("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(() => api(`/api/items/${id}`).then(setV).catch((e) => setError(e.message)), [id]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  // Comps arrive from the extension in another tab; refresh when we come back.
+  useEffect(() => {
+    const f = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, [load]);
+
+  async function act(label: string, fn: () => Promise<View>, after?: (r: View) => void) {
+    setBusy(label);
+    setError("");
+    setNote("");
+    try {
+      const r = await fn();
+      setV(r);
+      after?.(r);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (!v) return <p className="muted">{error || "Loading…"}</p>;
+  const { item } = v;
+  const props = { v, act, busy, id, setNote };
+
+  return (
+    <>
+      <div className="section-head">
+        <h1 style={{ margin: 0 }}>{[item.brand, item.model].filter(Boolean).join(" ") || "New item"}</h1>
+        <div className="row">
+          <span className={`chip ${item.status === "approved" ? "ok" : ""}`}>{STATUS_LABEL[item.status]}</span>
+          <button
+            className="small danger"
+            onClick={async () => {
+              if (!confirm("Delete this item, its photos and its purchase record?")) return;
+              await api(`/api/items/${id}`, { method: "DELETE" });
+              router.push("/");
+            }}
+          >
+            Delete item
+          </button>
+        </div>
+      </div>
+      {error && <div className="banner error">{error}</div>}
+      {note && <div className="banner">{note}</div>}
+      <PhotosStep {...props} />
+      <IdentifyStep {...props} />
+      <PurchaseStep {...props} />
+      <PriceStep {...props} />
+      <DraftStep {...props} />
+      <ReviewStep {...props} />
+      <History v={v} />
+      <p><Link href="/">← All items</Link></p>
+    </>
+  );
+}
+
+type StepProps = {
+  v: View;
+  act: (label: string, fn: () => Promise<View>, after?: (r: View) => void) => Promise<void>;
+  busy: string;
+  id: string;
+  setNote: (s: string) => void;
+};
+
+function Head({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
+  return (
+    <div className="section-head">
+      <h2>
+        <span className={`step ${done ? "done" : ""}`}>{done ? "✓" : n}</span>
+        {title}
+      </h2>
+      <div className="row">{children}</div>
+    </div>
+  );
+}
+
+// ---------- 1. Photos ----------
+
+function PhotosStep({ v, act, busy, id }: StepProps) {
+  const photos: any[] = v.photos;
+  const [notes, setNotes] = useState(v.item.notes);
+  const order = photos.map((p) => p.id);
+  const move = (i: number, d: number) => {
+    const o = [...order];
+    [o[i], o[i + d]] = [o[i + d], o[i]];
+    return act("reorder", () => api(`/api/items/${id}/photos`, { method: "PUT", json: { order: o } }));
+  };
+  return (
+    <section className="section">
+      <Head n={1} title="Photos" done={photos.length > 0}>
+        <span className="small muted">{photos.length}/12 · location data is removed from every photo</span>
+        <label className="btn primary">
+          {busy === "upload" ? "Uploading…" : "Add photos"}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            multiple
+            hidden
+            disabled={!!busy || photos.length >= 12}
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (!files.length) return;
+              const fd = new FormData();
+              files.slice(0, 12 - photos.length).forEach((f) => fd.append("photos", f));
+              act("upload", () => api(`/api/items/${id}/photos`, { method: "POST", body: fd }));
+            }}
+          />
+        </label>
+      </Head>
+      <div className="photos">
+        {photos.map((p, i) => (
+          <div key={p.id} className={`photo ${p.isCover ? "cover" : ""}`}>
+            <img src={`/api/photos/${p.id}`} alt="" />
+            <div className="bar">
+              <button className="small" disabled={i === 0 || !!busy} onClick={() => move(i, -1)} aria-label="Move left">←</button>
+              <button className="small" disabled={i === photos.length - 1 || !!busy} onClick={() => move(i, 1)} aria-label="Move right">→</button>
+              {p.isCover ? (
+                <span className="chip">Cover</span>
+              ) : (
+                <button className="small" disabled={!!busy} onClick={() => act("cover", () => api(`/api/items/${id}/photos`, { method: "PUT", json: { order, cover: p.id } }))}>
+                  Cover
+                </button>
+              )}
+              <button className="small danger" disabled={!!busy} onClick={() => act("del", () => api(`/api/items/${id}/photos/${p.id}`, { method: "DELETE" }))}>✕</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <label className="f">Notes for the listing (optional): defects, what's included…</label>
+      <textarea
+        style={{ minHeight: 60 }}
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        onBlur={() => notes !== v.item.notes && act("notes", () => api(`/api/items/${id}`, { method: "PATCH", json: { notes } }))}
+        placeholder="Has a small scratch on the left side. Comes with the original box and charger."
+      />
+    </section>
+  );
+}
+
+// ---------- 2. Identify ----------
+
+function IdentifyStep({ v, act, busy, id, setNote }: StepProps) {
+  const it = v.item;
+  const [f, setF] = useState<any>({});
+  useEffect(() => {
+    setF({
+      brand: it.brand ?? "",
+      model: it.model ?? "",
+      category: it.category ?? "",
+      condition: it.condition ?? "good",
+      conditionNotes: it.conditionNotes ?? "",
+      attributes: Object.entries(it.attributes ?? {}).map(([k, val]) => ({ k, v: val })),
+    });
+  }, [it.brand, it.model, it.category, it.condition, it.conditionNotes, it.attributes]);
+
+  const identified = it.status !== "draft";
+  const hasResult = it.confidence !== undefined && it.confidence !== null;
+  const low = hasResult && it.confidence < 0.7;
+  const dirty =
+    f.brand !== (it.brand ?? "") || f.model !== (it.model ?? "") || f.category !== (it.category ?? "") ||
+    f.condition !== (it.condition ?? "good") || f.conditionNotes !== (it.conditionNotes ?? "") ||
+    JSON.stringify(Object.fromEntries((f.attributes ?? []).filter((a: any) => a.k).map((a: any) => [a.k, a.v]))) !== JSON.stringify(it.attributes ?? {});
+
+  const save = (confirm: boolean) => {
+    const json: any = {
+      brand: f.brand.trim(), model: f.model.trim(), category: f.category.trim(), condition: f.condition, conditionNotes: f.conditionNotes.trim(),
+      attributes: Object.fromEntries(f.attributes.filter((a: any) => a.k.trim()).map((a: any) => [a.k.trim(), a.v.trim()])),
+    };
+    if (confirm) json.confirmIdentification = true;
+    return act("save-id", () => api(`/api/items/${id}`, { method: "PATCH", json }));
+  };
+
+  return (
+    <section className="section">
+      <Head n={2} title="Identify" done={identified}>
+        {hasResult && <span className={`chip ${low ? "warn" : "ok"}`}>Confidence {Math.round(it.confidence * 100)}%</span>}
+        <button
+          className={identified ? "" : "primary"}
+          disabled={!!busy || v.photos.length === 0}
+          onClick={() => act("identify", () => api(`/api/items/${id}/identify`, { method: "POST" }), (r) => r.reasoning && setNote(`Identified: ${r.reasoning}`))}
+        >
+          {busy === "identify" ? "Identifying…" : hasResult ? "Identify again" : "Identify from photos"}
+        </button>
+      </Head>
+      {low && <div className="banner warn">Not sure about this one. Check the brand and model (type the exact model number if you have it), then press Confirm.</div>}
+      {it.labelText && <p className="small muted">Read from label: <code>{it.labelText}</code></p>}
+      <div className="grid3">
+        <div><label className="f">Brand</label><input type="text" value={f.brand ?? ""} onChange={(e) => setF({ ...f, brand: e.target.value })} /></div>
+        <div><label className="f">Model</label><input type="text" value={f.model ?? ""} onChange={(e) => setF({ ...f, model: e.target.value })} /></div>
+        <div><label className="f">Category</label><input type="text" value={f.category ?? ""} onChange={(e) => setF({ ...f, category: e.target.value })} /></div>
+        <div>
+          <label className="f">Condition</label>
+          <select value={f.condition} onChange={(e) => setF({ ...f, condition: e.target.value })}>
+            {CONDITIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </div>
+        <div style={{ gridColumn: "span 2" }}><label className="f">Condition notes</label><input type="text" value={f.conditionNotes ?? ""} onChange={(e) => setF({ ...f, conditionNotes: e.target.value })} /></div>
+      </div>
+      <label className="f">Attributes</label>
+      {(f.attributes ?? []).map((a: any, i: number) => (
+        <div className="row" key={i} style={{ marginBottom: 6 }}>
+          <input type="text" style={{ flex: 1 }} value={a.k} placeholder="Color" onChange={(e) => { const at = [...f.attributes]; at[i] = { ...a, k: e.target.value }; setF({ ...f, attributes: at }); }} />
+          <input type="text" style={{ flex: 2 }} value={a.v} placeholder="Black" onChange={(e) => { const at = [...f.attributes]; at[i] = { ...a, v: e.target.value }; setF({ ...f, attributes: at }); }} />
+          <button className="small" onClick={() => setF({ ...f, attributes: f.attributes.filter((_: any, j: number) => j !== i) })}>✕</button>
+        </div>
+      ))}
+      <div className="row" style={{ marginTop: 8 }}>
+        <button className="small" onClick={() => setF({ ...f, attributes: [...(f.attributes ?? []), { k: "", v: "" }] })}>Add attribute</button>
+        <span style={{ flex: 1 }} />
+        {dirty && <button disabled={!!busy} onClick={() => save(false)}>Save changes</button>}
+        {(low || !identified) && (f.brand || f.model) && <button className="primary" disabled={!!busy} onClick={() => save(true)}>Confirm</button>}
+      </div>
+    </section>
+  );
+}
+
+// ---------- 3. Purchase ----------
+
+function PurchaseStep({ v, act, busy, id }: StepProps) {
+  const p = v.purchase;
+  const cands: any[] | null = v.purchaseCandidates;
+  const [manual, setManual] = useState(false);
+  const [m, setM] = useState<any>({ retailer: "", orderDate: "", pricePaid: "", orderNumber: "" });
+  const identified = !!(v.item.brand || v.item.model);
+  return (
+    <section className="section">
+      <Head n={3} title="Find the purchase" done={!!p}>
+        <span className="small muted">Private: never shown in a listing unless you tick the box below</span>
+        <button disabled={!!busy || !identified} onClick={() => act("gmail", () => api(`/api/items/${id}/purchase/search`, { method: "POST" }))}>
+          {busy === "gmail" ? "Searching Gmail…" : cands ? "Search again" : "Search Gmail"}
+        </button>
+      </Head>
+      {p && (
+        <div className="banner">
+          {p.source === "unknown" ? (
+            <>Purchase marked <strong>not found</strong>. Pricing uses comps only.</>
+          ) : (
+            <>
+              Paid <strong>{money(p.pricePaid)}</strong>
+              {p.retailer && <> at {p.retailer}</>}
+              {p.orderDate && <> on {p.orderDate}</>}
+              {p.orderNumber && <> · order {p.orderNumber}</>}
+              {p.evidenceLink && <> · <a href={p.evidenceLink} target="_blank" rel="noreferrer">receipt</a></>}
+              <span className="muted"> ({p.source})</span>
+            </>
+          )}
+        </div>
+      )}
+      {cands && cands.length === 0 && <p className="muted">No matching order emails found.</p>}
+      {cands?.map((c) => (
+        <div key={c.messageId} className="cand">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong>{c.productName || c.subject}</strong>
+            <span className="chip">{Math.round(c.score * 100)}% match</span>
+          </div>
+          <div className="small">
+            {c.retailer || c.from} · {c.orderDate || "date?"} · paid <strong>{money(c.pricePaid)}</strong>
+            {c.orderNumber && <> · order {c.orderNumber}</>}
+          </div>
+          <div className="small muted">{c.subject}</div>
+          <div className="row" style={{ marginTop: 6 }}>
+            <a className="small" href={c.evidenceLink} target="_blank" rel="noreferrer">Open email</a>
+            <button className="small primary" disabled={!!busy} onClick={() => act("confirm", () => api(`/api/items/${id}/purchase`, { method: "PUT", json: { messageId: c.messageId } }))}>
+              This is it
+            </button>
+          </div>
+        </div>
+      ))}
+      <div className="row" style={{ marginTop: 8 }}>
+        <button className="small" disabled={!!busy} onClick={() => act("nf", () => api(`/api/items/${id}/purchase`, { method: "PUT", json: { notFound: true } }))}>Not found</button>
+        <button className="small" onClick={() => setManual(!manual)}>Enter by hand</button>
+        <label className="small row" style={{ gap: 6 }}>
+          <input
+            type="checkbox"
+            checked={v.item.showOriginalPrice}
+            onChange={(e) => act("show", () => api(`/api/items/${id}`, { method: "PATCH", json: { showOriginalPrice: e.target.checked } }))}
+          />
+          Show original price in the listing
+        </label>
+      </div>
+      {manual && (
+        <div className="grid3" style={{ marginTop: 8 }}>
+          <div><label className="f">Retailer</label><input type="text" value={m.retailer} onChange={(e) => setM({ ...m, retailer: e.target.value })} /></div>
+          <div><label className="f">Order date</label><input type="date" value={m.orderDate} onChange={(e) => setM({ ...m, orderDate: e.target.value })} /></div>
+          <div><label className="f">Price paid ($)</label><input type="number" value={m.pricePaid} onChange={(e) => setM({ ...m, pricePaid: e.target.value })} /></div>
+          <div><label className="f">Order number</label><input type="text" value={m.orderNumber} onChange={(e) => setM({ ...m, orderNumber: e.target.value })} /></div>
+          <div style={{ alignSelf: "end" }}>
+            <button className="primary" disabled={!!busy} onClick={() => act("manual", () => api(`/api/items/${id}/purchase`, { method: "PUT", json: { manual: m } }), () => setManual(false))}>Save</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 4. Price ----------
+
+function PriceStep({ v, act, busy, id }: StepProps) {
+  const s = v.pricing;
+  const comps: any[] = v.comps;
+  const [price, setPrice] = useState<string>(v.item.price?.toString() ?? "");
+  const [mc, setMc] = useState<any>({ title: "", price: "", sold: true, url: "" });
+  useEffect(() => setPrice(v.item.price?.toString() ?? ""), [v.item.price]);
+  const search = v.compsSearch?.[0];
+  return (
+    <section className="section">
+      <Head n={4} title="Price" done={!!v.item.price}>
+        {search?.url ? (
+          <a className="btn" href={search.url} target="_blank" rel="noreferrer">Open {search.name} sold listings</a>
+        ) : (
+          <span className="small muted">Identify the item to search comps</span>
+        )}
+      </Head>
+      <p className="small muted">
+        The search opens in your browser. With the Resale tool helper extension installed, click <em>Send comps</em> on that page, then come back here.
+      </p>
+
+      <div className="grid2">
+        <div>
+          <h3>Suggestion</h3>
+          {s.price === null ? (
+            <p className="muted">No comps yet.</p>
+          ) : (
+            <>
+              <div style={{ fontSize: 28, fontWeight: 700 }}>{money(s.price)}</div>
+              <div className="small">
+                Range {money(s.low)} – {money(s.high)} · median {money(s.median)} · {s.used} {s.basis} comps
+                {s.dropped.length > 0 && <> · {s.dropped.length} outliers ignored</>}
+              </div>
+              {v.purchase?.pricePaid && <div className="small">Paid {money(v.purchase.pricePaid)} → this is {s.percentOfPurchase}% of it</div>}
+              <div className="small muted">Preference: {v.settings.pricingPreference} (change in Settings)</div>
+              {s.thin && <div className="small warn">Fewer than 3 comps: set the price yourself.</div>}
+            </>
+          )}
+        </div>
+        <div>
+          <h3>Your price</h3>
+          <div className="row">
+            <input type="number" style={{ width: 120 }} value={price} onChange={(e) => setPrice(e.target.value)} />
+            <button disabled={!!busy || !price || Number(price) === v.item.price} onClick={() => act("price", () => api(`/api/items/${id}`, { method: "PATCH", json: { price: Number(price) } }))}>Set</button>
+            <button className="primary" disabled={!!busy || s.price === null} onClick={() => act("apply", () => api(`/api/items/${id}/price`, { method: "POST" }))}>Use suggestion</button>
+          </div>
+          {v.item.priceLow && <div className="small muted">Saved range {money(v.item.priceLow)} – {money(v.item.priceHigh)}</div>}
+        </div>
+      </div>
+
+      {comps.length > 0 && (
+        <div className="tablewrap" style={{ marginTop: 12 }}>
+          <table>
+            <thead><tr><th>Use</th><th>Title</th><th>Price</th><th>Type</th><th>Date</th><th></th></tr></thead>
+            <tbody>
+              {comps.map((c) => (
+                <tr key={c.id} className={c.included && !s.dropped.includes(c.id) ? "" : "excluded"}>
+                  <td><input type="checkbox" checked={c.included} onChange={(e) => act("inc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "PATCH", json: { included: e.target.checked } }))} /></td>
+                  <td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}{c.condition && <div className="small muted">{c.condition}</div>}</td>
+                  <td>{money(c.price)}</td>
+                  <td>{c.sold ? "Sold" : "Active"}{s.dropped.includes(c.id) && <div className="small warn">outlier</div>}</td>
+                  <td className="small">{c.date ?? ""}</td>
+                  <td><button className="small" onClick={() => act("delc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "DELETE" }))}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <details style={{ marginTop: 10 }}>
+        <summary className="small">Add a comp by hand</summary>
+        <div className="row" style={{ marginTop: 8 }}>
+          <input type="text" style={{ flex: 3 }} placeholder="Title" value={mc.title} onChange={(e) => setMc({ ...mc, title: e.target.value })} />
+          <input type="number" style={{ width: 100 }} placeholder="Price" value={mc.price} onChange={(e) => setMc({ ...mc, price: e.target.value })} />
+          <input type="text" style={{ flex: 2 }} placeholder="Link (optional)" value={mc.url} onChange={(e) => setMc({ ...mc, url: e.target.value })} />
+          <label className="small"><input type="checkbox" checked={mc.sold} onChange={(e) => setMc({ ...mc, sold: e.target.checked })} /> Sold</label>
+          <button disabled={!mc.title || !mc.price} onClick={() => act("addc", () => api(`/api/items/${id}/comps`, { method: "POST", json: mc }), () => setMc({ title: "", price: "", sold: true, url: "" }))}>Add</button>
+        </div>
+      </details>
+    </section>
+  );
+}
+
+// ---------- 5. Draft ----------
+
+function DraftStep({ v, act, busy, id }: StepProps) {
+  const m = v.item.master;
+  const [f, setF] = useState<any>(null);
+  useEffect(() => setF(m ? { title: m.title, description: m.description, category: m.category, condition: m.condition } : null), [m]);
+  const dirty = m && f && (f.title !== m.title || f.description !== m.description || f.category !== m.category || f.condition !== m.condition);
+  return (
+    <section className="section">
+      <Head n={5} title="Listing draft" done={!!m}>
+        <button className={m ? "" : "primary"} disabled={!!busy || !v.item.price} onClick={() => {
+          if (m && !m.generated && !confirm("Replace your edited draft with a new one?")) return;
+          act("draft", () => api(`/api/items/${id}/draft`, { method: "POST" }));
+        }}>
+          {busy === "draft" ? "Writing…" : m ? "Write again" : "Write draft"}
+        </button>
+      </Head>
+      {!v.item.price && <p className="small muted">Set a price first.</p>}
+      {m && f && (
+        <div className={m.generated ? "generated" : ""}>
+          {m.generated && <p className="small warn">Written by AI from your confirmed facts. Read it before approving.</p>}
+          <label className="f">Title ({f.title.length} characters)</label>
+          <input type="text" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          <label className="f">Description</label>
+          <textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+          <div className="grid2">
+            <div><label className="f">Category</label><input type="text" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></div>
+            <div>
+              <label className="f">Condition</label>
+              <select value={f.condition} onChange={(e) => setF({ ...f, condition: e.target.value })}>
+                {CONDITIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="row" style={{ marginTop: 8 }}>
+            <span className="small muted">Price {money(m.price)} · pickup {m.pickupArea || <span className="warn">no pickup area set</span>}</span>
+            <span style={{ flex: 1 }} />
+            {dirty && <button className="primary" disabled={!!busy} onClick={() => act("savem", () => api(`/api/items/${id}/draft`, { method: "PATCH", json: f }))}>Save draft</button>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- 6. Review ----------
+
+function ReviewStep({ v, act, busy, id }: StepProps) {
+  const listings: any[] = v.listings;
+  const [chosen, setChosen] = useState<string[]>(["ebay"]);
+  const approved = v.item.status === "approved";
+  if (!v.item.master) {
+    return (
+      <section className="section">
+        <Head n={6} title="Review and approve" done={false} />
+        <p className="muted small">Write the draft first.</p>
+      </section>
+    );
+  }
+  const errors = listings.filter((l) => chosen.includes(l.platform)).flatMap((l) => l.issues.filter((i: any) => i.level === "error"));
+  return (
+    <section className="section">
+      <Head n={6} title="Review and approve" done={approved}>
+        {approved && <span className="chip ok">Approved {new Date(v.item.approvedAt).toLocaleString()}</span>}
+      </Head>
+      <div className="thumbs" style={{ marginBottom: 12 }}>
+        {v.item.master.photoIds.map((pid: string) => <img key={pid} src={`/api/photos/${pid}`} alt="" />)}
+      </div>
+      {listings.map((l) => <PlatformCard key={l.platform} l={l} act={act} busy={busy} id={id} />)}
+      <div className="row" style={{ marginTop: 12 }}>
+        <strong className="small">Post to:</strong>
+        {listings.map((l) => (
+          <label key={l.platform} className="small">
+            <input type="checkbox" checked={chosen.includes(l.platform)} onChange={(e) => setChosen(e.target.checked ? [...chosen, l.platform] : chosen.filter((p) => p !== l.platform))} /> {l.name}
+          </label>
+        ))}
+        <label className="small muted"><input type="checkbox" disabled /> Facebook Marketplace (M3)</label>
+        <label className="small muted"><input type="checkbox" disabled /> Craigslist (M3)</label>
+      </div>
+      {v.blockers.length > 0 && <ul className="issues error small">{v.blockers.map((b: string) => <li key={b}>{b}</li>)}</ul>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button
+          className="primary"
+          disabled={!!busy || approved || chosen.length === 0 || errors.length > 0 || v.blockers.length > 0}
+          onClick={() => act("approve", () => api(`/api/items/${id}/approve`, { method: "POST", json: { platforms: chosen } }))}
+        >
+          {approved ? "Approved" : "Approve"}
+        </button>
+        <span className="small muted">
+          {approved
+            ? "Posting with the browser extension arrives in milestone 2. Any edit sends the item back to review."
+            : "Nothing is sent to any marketplace. Approval is logged."}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function PlatformCard({ l, act, busy, id }: { l: any; act: StepProps["act"]; busy: string; id: string }) {
+  const [edit, setEdit] = useState(false);
+  const [f, setF] = useState<any>({});
+  useEffect(() => setF({ title: l.listing.title, price: l.listing.price, description: l.listing.description }), [l.listing.title, l.listing.price, l.listing.description]);
+  return (
+    <div className="cand">
+      <div className="section-head" style={{ marginBottom: 6 }}>
+        <h3 style={{ margin: 0 }}>{l.name} version</h3>
+        <button className="small" onClick={() => setEdit(!edit)}>{edit ? "Close" : "Edit for " + l.name}</button>
+      </div>
+      {!edit ? (
+        <div className="grid2">
+          <div>
+            <div><strong>{l.listing.title}</strong> <span className="small muted">({l.listing.title.length}/80)</span></div>
+            <div className="small">{money(l.listing.price)} · {l.listing.condition} · {l.listing.category || "category on form"} · {l.listing.location || "no location"}</div>
+            <div className="small muted">{Object.entries(l.listing.fields).map(([k, val]) => `${k}: ${val}`).join(" · ")}</div>
+          </div>
+          <div className="small pre">{l.listing.description}</div>
+        </div>
+      ) : (
+        <div>
+          <label className="f">Title ({(f.title ?? "").length}/80)</label>
+          <input type="text" value={f.title ?? ""} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          <label className="f">Price for {l.name}</label>
+          <input type="number" style={{ width: 140 }} value={f.price ?? ""} onChange={(e) => setF({ ...f, price: e.target.value })} />
+          <label className="f">Description</label>
+          <textarea value={f.description ?? ""} onChange={(e) => setF({ ...f, description: e.target.value })} />
+          <div className="row" style={{ marginTop: 8 }}>
+            <button className="primary" disabled={!!busy} onClick={() => act("plat", () => api(`/api/items/${id}/listings/${l.platform}`, { method: "PUT", json: f }), () => setEdit(false))}>Save</button>
+            {Object.keys(l.overrides).length > 0 && (
+              <button disabled={!!busy} onClick={() => act("plat", () => api(`/api/items/${id}/listings/${l.platform}`, { method: "PUT", json: {} }), () => setEdit(false))}>Reset to master</button>
+            )}
+          </div>
+        </div>
+      )}
+      {l.issues.length > 0 && (
+        <ul className="issues small">
+          {l.issues.map((i: any, k: number) => <li key={k} className={i.level === "error" ? "error" : "warn"}>{i.message}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function History({ v }: { v: View }) {
+  return (
+    <details className="section">
+      <summary>History</summary>
+      <table style={{ marginTop: 8 }}>
+        <tbody>
+          {v.audit.map((a: any, i: number) => (
+            <tr key={i}><td className="small muted">{new Date(a.at).toLocaleString()}</td><td className="small">{a.action}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}

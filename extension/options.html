@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Resale tool helper</title>
+<style>
+  body { font: 14px system-ui; padding: 16px; width: 320px; color: #111; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 6px; }
+  button { margin-top: 12px; padding: 6px 14px; }
+  #status { margin-top: 8px; color: #1a7f37; }
+</style>
+</head>
+<body>
+  <h3>Resale tool helper</h3>
+  <label for="appUrl">App address</label>
+  <input id="appUrl" placeholder="http://localhost:3000">
+  <label for="token">Extension token (EXTENSION_TOKEN in .env.local)</label>
+  <input id="token" type="password">
+  <button id="save">Save</button>
+  <div id="status"></div>
+  <script src="options.js"></script>
+</body>
+</html>

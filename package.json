@@ -1,0 +1,32 @@
+{
+  "name": "resale-tool",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal resale listing tool: photos to reviewed listings for eBay, Facebook Marketplace and Craigslist.",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "better-sqlite3": "^13.2.0",
+    "googleapis": "^190.0.0",
+    "nanoid": "^6.0.2",
+    "next": "^15.5.29",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}

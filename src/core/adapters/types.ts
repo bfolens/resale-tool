@@ -1,0 +1,39 @@
+import type { Item, MasterListing, PlatformId, PlatformListing, Settings, ValidationIssue } from "../types";
+
+/**
+ * One marketplace behind a common interface. Adding a platform means writing
+ * one of these (plus its extension fill/comps scripts) and registering it.
+ *
+ * In M1 only the server-side half exists: map, validate and the comps search URL.
+ * Fill and Confirm (the extension side) arrive in M2.
+ */
+export interface PlatformAdapter {
+  id: PlatformId;
+  name: string;
+  /** Whether posting through this adapter is available in the current build. */
+  available: boolean;
+  titleMax: number;
+  photoMax: number;
+  /** Master listing -> this platform's fields and limits (F5.3). */
+  map(master: MasterListing, item: Item, settings: Settings): PlatformListing;
+  /** Blocking errors and warnings for the review screen (F6.1). */
+  validate(listing: PlatformListing): ValidationIssue[];
+  /** URL of a search the user opens in their own browser to collect comps (F4.1). */
+  compsSearchUrl(item: Item): string | null;
+}
+
+/** Cuts at a word boundary so titles never end mid-word. */
+export function fitTitle(title: string, max: number): string {
+  const t = title.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max + 1);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max * 0.6 ? cut.slice(0, sp) : t.slice(0, max)).trim();
+}
+
+export function withFooter(description: string, footer: string): string {
+  const d = description.trim();
+  const f = footer.trim();
+  if (!f || d.includes(f)) return d;
+  return `${d}\n\n${f}`;
+}
