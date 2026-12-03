@@ -91,12 +91,13 @@ async function structured<T extends z.ZodType>(opts: {
 
 const IdentifySchema = z.object({
   brand: z.string().describe("Manufacturer brand, empty string if unknown"),
-  model: z.string().describe("Exact model name/number. Prefer text read from a label, model plate or barcode."),
+  model: z.string().describe("Model name/number only, as a seller would write it (e.g. 'WH-1000XM4', 'RT22'). No commentary, hedges or brackets; put doubts in reasoning. Model family if the exact number isn't readable; empty if unknown."),
   category: z.string().describe("Short resale category, e.g. 'Over-ear headphones', 'Stand mixer'"),
   attributes: z.array(z.object({ name: z.string(), value: z.string() })).describe("Visible key attributes: color, size, capacity, material..."),
   condition: z.enum(CONDITIONS),
   condition_notes: z.string().describe("Visible wear or defects only; empty if none visible"),
   label_text: z.string().describe("Verbatim model number / label / barcode digits read from the photos, empty if none"),
+  search_queries: z.array(z.string()).describe("2 or 3 short queries (2 to 5 words) a buyer would type on eBay to find this item sold, most specific first, the last one broad (brand + item type). No hedging words, brackets or condition words."),
   confidence: z.number().describe("0 to 1: how sure you are about brand AND exact model together"),
   reasoning: z.string().describe("One sentence: what evidence identified the model"),
 });
@@ -130,6 +131,7 @@ export async function identifyItem(photosB64: string[], notes: string): Promise<
     conditionNotes: r.condition_notes.trim(),
     labelText: r.label_text.trim(),
     confidence: Math.max(0, Math.min(1, r.confidence)),
+    searchQueries: r.search_queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
     reasoning: r.reasoning,
   };
 }

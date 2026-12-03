@@ -90,6 +90,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE post_jobs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
   CREATE INDEX post_jobs_item ON post_jobs(item_id, started_at);
   `,
+  // Automatic proposal: search queries from identification, progress state.
+  `
+  ALTER TABLE items ADD COLUMN search_queries TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE items ADD COLUMN autopilot TEXT;
+  `,
 ];
 
 let db: Database.Database | null = null;

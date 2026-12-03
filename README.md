@@ -4,6 +4,17 @@ Personal tool that turns a few photos of an item into a reviewed listing: identi
 
 Built so far: **milestone 1** (item to draft) and **milestone 2** (eBay assisted posting). Facebook Marketplace and Craigslist (M3) and inventory/sold tracking (M4) come next.
 
+## Automatic proposal
+
+Add photos to a new item and the listing fills itself in, with no button to press:
+
+1. Claude identifies the item from the photos (brand, model, condition) and suggests short eBay search terms.
+2. If Gmail is connected, it looks for your order and takes it when the match is strong (75%+ with a price). Weaker matches wait for you under Purchase.
+3. The extension reads recent eBay sold listings in a small background window: the exact model in the same condition first, then any condition, then broader searches, until it has 8 sales. Results from broader searches are kept only if they name the same model number, and eBay's "results matching fewer words" filler is ignored. eBay has to be signed in in that browser.
+4. The price is set from those sales, and the title and description are written.
+
+The **Proposal** box at the top says what was found and what to check. Anything you type (brand, model, price, edited text) is kept on **Refresh prices** or **Redo from photos**. Nothing is approved or posted without you.
+
 ## What works in M1
 
 | Step | What happens |
@@ -11,7 +22,7 @@ Built so far: **milestone 1** (item to draft) and **milestone 2** (eBay assisted
 | Photos | 1 to 12 photos per item (upload or phone camera), reorder, cover, delete. Every photo is re-encoded with all metadata (incl. GPS) removed; the original stays on your disk and is never served. |
 | Identify | Claude reads the photos (labels and model numbers first) and fills brand, model, category, attributes, condition, with a confidence score. Under 70% it asks you to confirm. Your edits always win over a re-run. |
 | Purchase | Read-only Gmail search for the order email; Claude reads only the excerpt near the item. Top 3 matches with evidence and a link to the email. Confirm one, mark "not found", or type it in. Private unless you tick "show original price". |
-| Price | "Open eBay sold listings" opens the search in your browser; the extension's **Send comps** button sends the results back. Outliers are dropped, a price and range are suggested by your preference (fast, balanced, maximize), with % of what you paid. Comps can also be added by hand. |
+| Price | Filled by the proposal (above). The listings behind the price are under "The N listings behind this price"; untick any that aren't the same item. You can still open the search yourself and click **Send comps**. Outliers are dropped, a price and range are suggested by your preference (fast, balanced, maximize), with % of what you paid. Comps can also be added by hand. |
 | Draft | Claude writes a title and description from confirmed facts only. Numbers in the text that are not in the facts are flagged on review. |
 | Review | Master draft plus the eBay version (80-char title, item specifics, condition mapping, pickup location), validation errors and warnings, per-platform overrides, Approve. Approval is logged; any edit afterwards sends the item back to review. |
 

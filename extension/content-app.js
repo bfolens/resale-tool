@@ -2,6 +2,7 @@
 // extension (window.postMessage -> background) and tells the app it's installed.
 (() => {
   document.documentElement.dataset.resaleExtension = chrome.runtime.getManifest().version;
+  document.documentElement.dataset.resaleCaps = "comps-auto";
 
   // Pair automatically: read the app's extension token from this same origin
   // and hand it to the extension, so there's nothing to paste in its options.
@@ -13,6 +14,11 @@
     if (e.source !== window || e.origin !== location.origin) return;
     const m = e.data;
     if (!m || m.source !== "resale-app") return;
+    if (m.type === "fetchComps" && typeof m.itemId === "string" && Array.isArray(m.plan)) {
+      const res = await chrome.runtime.sendMessage({ type: "fetchComps", itemId: m.itemId, plan: m.plan });
+      window.postMessage({ source: "resale-ext", type: "compsFetched", requestId: m.requestId, ...(res || { ok: false, error: "No answer from the extension" }) }, location.origin);
+      return;
+    }
     if (m.type === "startJob" && typeof m.jobId === "string") {
       const res = await chrome.runtime.sendMessage({ type: "startJob", jobId: m.jobId, appUrl: location.origin });
       window.postMessage({ source: "resale-ext", type: res?.ok ? "jobStarted" : "jobError", jobId: m.jobId, error: res?.error }, location.origin);

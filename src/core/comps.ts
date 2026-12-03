@@ -1,4 +1,5 @@
 import { parsePrice } from "./pricing";
+import type { Item } from "./types";
 
 /** What the extension scrapes from one search-result card, as raw page text. */
 export interface RawComp {
@@ -78,4 +79,58 @@ export function normalizeComps(raw: RawComp[], opts: { sold: boolean; limit?: nu
 export function withinDays(comps: NormalizedComp[], days: number, today = new Date()): NormalizedComp[] {
   const cutoff = new Date(today.getTime() - days * 86400_000).toISOString().slice(0, 10);
   return comps.filter((c) => !c.date || c.date >= cutoff);
+}
+
+// ---------- search queries ----------
+
+// Hedging words a model adds to a guess ("RT22-style ... (exact model not visible)")
+// that match nothing on a marketplace.
+const HEDGES = /\b(style|type|like|similar|compatible|generic|unknown|unbranded|possibly|probably|approx(imately)?|model|exact|not|visible|unclear|variant)\b/gi;
+
+/** Turns a free-text guess into a short buyer-style query: "Retevis RT22-style radio (not visible)" -> "Retevis RT22 radio". */
+export function cleanQuery(s: string, maxWords = 6): string {
+  const words = s
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/-(style|type|like|compatible)\b/gi, " ")
+    .replace(HEDGES, " ")
+    .replace(/[^\p{L}\p{N}\s\-.+&\/]/gu, " ")
+    .split(/\s+/)
+    .filter((w) => w && !/^[-./+&]+$/.test(w));
+  const out: string[] = [];
+  for (const w of words) if (!out.some((o) => o.toLowerCase() === w.toLowerCase())) out.push(w);
+  return out.slice(0, maxWords).join(" ").trim();
+}
+
+/** Comps search queries, most specific first, ending broad enough to find sales. */
+export function compsQueries(item: Pick<Item, "brand" | "model" | "category" | "searchQueries">, max = 4): string[] {
+  const brand = cleanQuery(item.brand ?? "", 3);
+  const model = cleanQuery(item.model ?? "", 4);
+  const cat = cleanQuery(item.category ?? "", 3);
+  // A category alone ("Headphones") prices nothing useful.
+  if (!brand && !model && !(item.searchQueries ?? []).length) return [];
+  const raw = [
+    ...(item.searchQueries ?? []),
+    [brand, model].filter(Boolean).join(" "),
+    [brand, cat].filter(Boolean).join(" "),
+    model && !brand ? [model, cat].join(" ") : "",
+  ];
+  const out: string[] = [];
+  for (const q of raw.map((r) => cleanQuery(r))) {
+    if (q.split(" ").length < (brand || model ? 2 : 1) && out.length) continue;
+    if (q && !out.some((o) => o.toLowerCase() === q.toLowerCase())) out.push(q);
+  }
+  return out.slice(0, max);
+}
+
+/** The model number to require in broader searches' results ("RT22-style radio" -> "rt22"), if there is one. */
+export function modelKey(model: string | undefined): string | null {
+  const tok = cleanQuery(model ?? "").split(" ").find((t) => /\d/.test(t) && t.replace(/[^a-z0-9]/gi, "").length >= 3);
+  return tok ? tok.toLowerCase().replace(/[^a-z0-9]/g, "") : null;
+}
+
+/** Keeps results that name the same model; broad searches otherwise pull in neighbours. */
+export function sameModel<T extends { title: string }>(comps: T[], model: string | undefined): T[] {
+  const key = modelKey(model);
+  if (!key) return comps;
+  return comps.filter((c) => c.title.toLowerCase().replace(/[^a-z0-9]/g, "").includes(key));
 }

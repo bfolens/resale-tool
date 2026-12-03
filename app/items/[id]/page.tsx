@@ -22,6 +22,7 @@ export default function ItemPage() {
   const [busy, setBusy] = useState<string>("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [proposing, setProposing] = useState("");
 
   const load = useCallback(() => api(`/api/items/${id}`).then(setV).catch((e) => setError(e.message)), [id]);
   useEffect(() => {
@@ -49,9 +50,36 @@ export default function ItemPage() {
     }
   }
 
+  /**
+   * The automatic proposal: identify + Gmail (server), eBay sold prices (the
+   * extension, in a background window), then price + draft (server).
+   * from "start" redoes everything; from "comps" only refreshes prices and the draft.
+   */
+  async function propose(from: "start" | "comps") {
+    setError("");
+    setNote("");
+    try {
+      let r: View = v;
+      if (from === "start") {
+        setProposing("Identifying the item from the photos and looking for your order…");
+        r = await api(`/api/items/${id}/propose`, { method: "POST", json: { stage: "start" } });
+        setV(r);
+        if (r.item.autopilot?.stage === "failed") return;
+      }
+      setProposing("Reading recent eBay sold prices in a background window…");
+      const compsNote = await readCompsViaExtension(id, r.compsSearch?.[0]?.plan ?? []);
+      setProposing("Setting the price and writing the listing…");
+      setV(await api(`/api/items/${id}/propose`, { method: "POST", json: { stage: "finish", compsNote } }));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setProposing("");
+    }
+  }
+
   if (!v) return <p className="muted">{error || "Loading…"}</p>;
   const { item } = v;
-  const props = { v, act, busy, id, setNote, reload: load };
+  const props = { v, act, busy: busy || (proposing ? "proposal" : ""), id, setNote, reload: load, propose };
 
   return (
     <>
@@ -73,6 +101,7 @@ export default function ItemPage() {
       </div>
       {error && <div className="banner error">{error}</div>}
       {note && <div className="banner">{note}</div>}
+      <Proposal v={v} proposing={proposing} propose={propose} />
       <PhotosStep {...props} />
       <IdentifyStep {...props} />
       <PurchaseStep {...props} />
@@ -93,7 +122,75 @@ type StepProps = {
   id: string;
   setNote: (s: string) => void;
   reload: () => Promise<unknown>;
+  propose: (from: "start" | "comps") => Promise<void>;
 };
+
+// ---------- Proposal ----------
+
+/** Asks the browser extension to read eBay sold listings; returns a one-line note for the proposal. */
+function readCompsViaExtension(itemId: string, plan: { query: string; url: string }[]): Promise<string> {
+  const root = document.documentElement.dataset;
+  if (!plan.length) return Promise.resolve("No search to run yet: the item has no brand or model.");
+  if (!root.resaleExtension) return Promise.resolve("The Resale tool helper extension isn't in this browser, so no eBay prices were read.");
+  if (!root.resaleCaps?.includes("comps-auto"))
+    return Promise.resolve("The browser extension is out of date: reload it in chrome://extensions, then press Refresh prices.");
+  const requestId = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const done = (s: string) => {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      resolve(s);
+    };
+    const timer = setTimeout(() => done("eBay took too long to answer. Press Refresh prices to try again."), 4 * 60_000);
+    const onMsg = (e: MessageEvent) => {
+      const m = e.data;
+      if (e.source !== window || m?.source !== "resale-ext" || m.type !== "compsFetched" || m.requestId !== requestId) return;
+      if (!m.ok) return done(`Couldn't read eBay prices: ${m.error}`);
+      if (m.problem === "signin") return done("eBay wants you signed in to show sold prices. Sign in to eBay in this browser, then press Refresh prices.");
+      if (m.problem === "blocked") return done("eBay showed a robot check. Open the search under Price, get past it, then press Refresh prices.");
+      const queries = (m.tried ?? []).map((t: any) => `"${t.query}"`).join(", ");
+      done(`Searched eBay sold listings for ${queries || "the item"}: ${m.saved} recent sales kept.`);
+    };
+    window.addEventListener("message", onMsg);
+    window.postMessage({ source: "resale-app", type: "fetchComps", requestId, itemId, plan }, location.origin);
+  });
+}
+
+function Proposal({ v, proposing, propose }: { v: View; proposing: string; propose: (from: "start" | "comps") => Promise<void> }) {
+  const ap = v.item.autopilot;
+  const hasPhotos = v.photos.length > 0;
+  if (!hasPhotos && !ap) return null;
+  const m = v.item.master;
+  return (
+    <section className="section" style={{ borderColor: "var(--accent, #1f6feb)" }}>
+      <div className="section-head">
+        <h2>Proposal</h2>
+        <div className="row">
+          <button className="small" disabled={!!proposing || !v.item.brand && !v.item.model} onClick={() => propose("comps")}>Refresh prices</button>
+          <button className="small" disabled={!!proposing || !hasPhotos} onClick={() => propose("start")}>{ap ? "Redo from photos" : "Make a proposal"}</button>
+        </div>
+      </div>
+      {proposing ? (
+        <p><span className="spinner" aria-hidden /> {proposing}</p>
+      ) : !ap ? (
+        <p className="muted">Add photos and the listing fills itself in: item, purchase, price and text.</p>
+      ) : (
+        <>
+          {m && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>{m.title}</div>
+              <div style={{ fontSize: 24, fontWeight: 700 }}>{v.item.price ? money(v.item.price) : "No price yet"}</div>
+            </div>
+          )}
+          <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+            {ap.notes.map((n: string, i: number) => <li key={i}>{n}</li>)}
+          </ul>
+          {ap.stage === "done" && <p className="small muted">Check it below, change anything you like, then approve under Review.</p>}
+        </>
+      )}
+    </section>
+  );
+}
 
 function Head({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
   return (
@@ -109,7 +206,7 @@ function Head({ n, title, done, children }: { n: number; title: string; done: bo
 
 // ---------- 1. Photos ----------
 
-function PhotosStep({ v, act, busy, id }: StepProps) {
+function PhotosStep({ v, act, busy, id, propose }: StepProps) {
   const photos: any[] = v.photos;
   const [notes, setNotes] = useState(v.item.notes);
   const order = photos.map((p) => p.id);
@@ -137,7 +234,10 @@ function PhotosStep({ v, act, busy, id }: StepProps) {
               if (!files.length) return;
               const fd = new FormData();
               files.slice(0, 12 - photos.length).forEach((f) => fd.append("photos", f));
-              act("upload", () => api(`/api/items/${id}/photos`, { method: "POST", body: fd }));
+              const first = !v.item.autopilot && !v.item.brand && !v.item.model;
+              act("upload", () => api(`/api/items/${id}/photos`, { method: "POST", body: fd }), () => {
+                if (first) propose("start");
+              });
             }}
           />
         </label>
@@ -340,16 +440,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
   const search = v.compsSearch?.[0];
   return (
     <section className="section">
-      <Head n={4} title="Price" done={!!v.item.price}>
-        {search?.url ? (
-          <a className="btn" href={search.url} target="_blank" rel="noreferrer">Open {search.name} sold listings</a>
-        ) : (
-          <span className="small muted">Identify the item to search comps</span>
-        )}
-      </Head>
-      <p className="small muted">
-        The search opens in your browser. With the Resale tool helper extension installed, click <em>Send comps</em> on that page, then come back here.
-      </p>
+      <Head n={4} title="Price" done={!!v.item.price} />
 
       <div className="grid2">
         <div>
@@ -380,6 +471,17 @@ function PriceStep({ v, act, busy, id }: StepProps) {
         </div>
       </div>
 
+      <details style={{ marginTop: 12 }}>
+        <summary className="small">
+          {comps.length ? `The ${comps.length} listings behind this price` : "Where prices come from"}
+        </summary>
+        <p className="small muted">
+          The proposal reads recent eBay sold listings in a background window, starting with an exact search and widening it until it has enough sales.
+          Untick any listing that isn't the same item, then press Use suggestion.
+          {search?.url && (
+            <> You can also <a href={search.url} target="_blank" rel="noreferrer">open the search yourself</a> and click <em>Send comps</em> on that page.</>
+          )}
+        </p>
       {comps.length > 0 && (
         <div className="tablewrap" style={{ marginTop: 12 }}>
           <table>
@@ -400,7 +502,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
         </div>
       )}
       <details style={{ marginTop: 10 }}>
-        <summary className="small">Add a comp by hand</summary>
+        <summary className="small">Add a listing by hand</summary>
         <div className="row" style={{ marginTop: 8 }}>
           <input type="text" style={{ flex: 3 }} placeholder="Title" value={mc.title} onChange={(e) => setMc({ ...mc, title: e.target.value })} />
           <input type="number" style={{ width: 100 }} placeholder="Price" value={mc.price} onChange={(e) => setMc({ ...mc, price: e.target.value })} />
@@ -408,6 +510,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
           <label className="small"><input type="checkbox" checked={mc.sold} onChange={(e) => setMc({ ...mc, sold: e.target.checked })} /> Sold</label>
           <button disabled={!mc.title || !mc.price} onClick={() => act("addc", () => api(`/api/items/${id}/comps`, { method: "POST", json: mc }), () => setMc({ title: "", price: "", sold: true, url: "" }))}>Add</button>
         </div>
+      </details>
       </details>
     </section>
   );

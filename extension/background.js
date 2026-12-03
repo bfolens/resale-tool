@@ -53,7 +53,92 @@ function toBase64(buf) {
   return btoa(s);
 }
 
+// ---------- comps in a background window ----------
+
+/** Stop widening the search once the app holds this many recent sales. */
+const ENOUGH_COMPS = 8;
+const PAGE_TIMEOUT_MS = 25000;
+const pendingReads = new Map(); // tabId -> settle(result)
+
+/** Loads one search in the helper tab and waits for content-ebay.js to read it. */
+function readSearch(tabId, url) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(async () => {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      settle(classify(tab?.url) || { timeout: true });
+    }, PAGE_TIMEOUT_MS);
+    const settle = (r) => {
+      clearTimeout(timer);
+      pendingReads.delete(tabId);
+      resolve(r);
+    };
+    pendingReads.set(tabId, settle);
+    chrome.tabs.update(tabId, { url }).catch(() => settle({ timeout: true }));
+  });
+}
+
+/** Pages that mean "the user has to act": eBay sign-in or its bot check. */
+function classify(url = "") {
+  if (/^https:\/\/signin\.ebay\./.test(url)) return { signin: true };
+  if (/ebay\.com\/splashui\//.test(url)) return { blocked: true };
+  return null;
+}
+
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  const settle = pendingReads.get(tabId);
+  const c = settle && info.url && classify(info.url);
+  if (c) settle(c);
+});
+
+async function fetchComps(itemId, plan) {
+  const valid = (plan || []).filter(
+    (p) => typeof p?.url === "string" && p.url.startsWith("https://www.ebay.com/sch/") && p.url.includes(`resale-item=${itemId}`) && p.url.includes("auto=1"),
+  ).slice(0, 6);
+  if (!valid.length) throw new Error("Nothing to search yet: identify the item first.");
+
+  // A small unfocused window, so the searches don't take over your screen.
+  const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "minimized" });
+  const tabId = win.tabs[0].id;
+  const tried = [];
+  let total = 0;
+  let replaced = false;
+  let problem = null;
+  try {
+    for (const step of valid) {
+      const r = await readSearch(tabId, step.url);
+      if (r.signin || r.blocked) {
+        problem = r.signin ? "signin" : "blocked";
+        break;
+      }
+      if (!r.comps) {
+        tried.push({ query: step.query, read: 0 });
+        continue;
+      }
+      const res = await appFetch("/api/ext/comps", {
+        method: "POST",
+        body: JSON.stringify({ itemId, platform: "ebay", sold: r.sold, comps: r.comps, append: replaced }),
+      });
+      replaced = true;
+      total = (await res.json()).saved;
+      tried.push({ query: step.query, read: r.comps.length });
+      if (total >= ENOUGH_COMPS) break;
+    }
+  } finally {
+    chrome.windows.remove(win.id).catch(() => {});
+  }
+  return { saved: total, tried, problem };
+}
+
 const handlers = {
+  async fetchComps(msg) {
+    return fetchComps(msg.itemId, msg.plan);
+  },
+
+  async autoComps(msg, sender) {
+    pendingReads.get(sender.tab?.id)?.({ comps: Array.isArray(msg.comps) ? msg.comps : [], sold: !!msg.sold });
+    return {};
+  },
+
   async sendComps(msg) {
     const r = await appFetch("/api/ext/comps", { method: "POST", body: JSON.stringify(msg.payload) });
     return { saved: (await r.json()).saved };
@@ -130,7 +215,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const h = handlers[msg?.type];
   if (msg?.type === "pair" && !/^http:\/\/(localhost|127\.0\.0\.1):3000\//.test(sender.url || "")) return false;
   if (!h) return false;
-  h(msg)
+  h(msg, sender)
     .then((r) => reply({ ok: true, ...r }))
     .catch((e) => reply({ ok: false, error: e.message || String(e) }));
   return true; // async reply

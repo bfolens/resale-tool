@@ -9,6 +9,10 @@ globalThis.RESALE_SELECTORS = {
     caption: [".s-card__caption", ".s-item__caption", ".s-item__title--tag", ".POSITIVE"],
     condition: [".s-card__subtitle", ".s-item__subtitle .SECONDARY_INFO", ".SECONDARY_INFO"],
     link: ["a.su-link", "a.s-item__link", "a[href*='/itm/']"],
+    // When nothing matches exactly, eBay adds "Results matching fewer words" below a divider;
+    // cards after it are other items and are ignored. Matched by class, then by text.
+    fewerWordsDivider: [".srp-river-answer--REWRITE_START", "li.srp-river-answer"],
+    fewerWordsText: /matching fewer words|fewer words/i,
   },
   // eBay listing flow. Each field: CSS candidates first, then label/aria text to
   // search for. Not yet verified on a live signed-in form: fix here if a step fails.

@@ -43,6 +43,8 @@ function toItem(r: ItemRow): Item {
     priceHigh: r.price_high,
     showOriginalPrice: !!r.show_original_price,
     master: json<MasterListing | null>(r.master, null),
+    searchQueries: json(r.search_queries, []),
+    autopilot: json(r.autopilot, null),
     approvedAt: r.approved_at,
     approvedPlatforms: json(r.approved_platforms, []),
     createdAt: r.created_at,
@@ -95,6 +97,8 @@ const ITEM_COLUMNS: Record<string, string> = {
   priceHigh: "price_high",
   showOriginalPrice: "show_original_price",
   master: "master",
+  searchQueries: "search_queries",
+  autopilot: "autopilot",
   approvedAt: "approved_at",
   approvedPlatforms: "approved_platforms",
 };
@@ -244,6 +248,24 @@ function toComp(r: any): Comp {
 
 export function listComps(itemId: string): Comp[] {
   return (getDb().prepare(`SELECT * FROM comps WHERE item_id = ? ORDER BY sold DESC, date DESC, price`).all(itemId) as any[]).map(toComp);
+}
+
+/** Adds comps from a broader search, skipping ones already saved. Returns this platform's total. */
+export function addComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[]): number {
+  const db = getDb();
+  const have = listComps(itemId).filter((c) => c.platform === platform);
+  const key = (c: { url: string | null; title: string; price: number }) => c.url || `${c.title}|${c.price}`;
+  const seen = new Set(have.map(key));
+  const fresh = comps.filter((c) => !seen.has(key(c)) && (seen.add(key(c)), true));
+  const t = now();
+  const ins = db.prepare(
+    `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+  );
+  db.transaction(() => {
+    for (const c of fresh) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t);
+  })();
+  audit(itemId, "comps.added", { platform, count: fresh.length });
+  return have.length + fresh.length;
 }
 
 /** Replaces this platform's comps for the item with a fresh snapshot. */

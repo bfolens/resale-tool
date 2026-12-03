@@ -83,3 +83,7 @@ tr.excluded td { opacity: .45; }
 .thumbs img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; }
 .pre { white-space: pre-wrap; }
 .generated { border-left: 3px solid var(--warn); padding-left: 8px; }
+
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; margin-right: 4px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

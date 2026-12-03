@@ -1,4 +1,5 @@
 import type { Condition, Item, MasterListing, PlatformListing, Settings, ValidationIssue } from "../types";
+import { compsQueries } from "../comps";
 import { fitTitle, withFooter, type PlatformAdapter } from "./types";
 
 // eBay's generic condition names. Some categories use finer grades
@@ -19,6 +20,13 @@ const EBAY_CONDITION_FILTER: Record<Condition, string> = {
   fair: "3000",
   for_parts: "7000",
 };
+
+function soldSearchUrl(item: Item, q: string, sameCondition: boolean, auto: boolean): string {
+  const p = new URLSearchParams({ _nkw: q, LH_Sold: "1", LH_Complete: "1", _sop: "13", _ipg: "120" });
+  if (sameCondition && item.condition) p.set("LH_ItemCondition", EBAY_CONDITION_FILTER[item.condition]);
+  // The hash tells the extension which item these comps belong to (and, with auto, to read them unattended).
+  return `https://www.ebay.com/sch/i.html?${p.toString()}#resale-item=${encodeURIComponent(item.id)}${auto ? "&auto=1" : ""}`;
+}
 
 export const ebay: PlatformAdapter = {
   id: "ebay",
@@ -80,11 +88,19 @@ export const ebay: PlatformAdapter = {
   },
 
   compsSearchUrl(item: Item): string | null {
-    const q = [item.brand, item.model].filter(Boolean).join(" ").trim();
-    if (!q) return null;
-    const p = new URLSearchParams({ _nkw: q, LH_Sold: "1", LH_Complete: "1", _sop: "13", _ipg: "120" });
-    if (item.condition) p.set("LH_ItemCondition", EBAY_CONDITION_FILTER[item.condition]);
-    // The hash tells the extension which item these comps belong to.
-    return `https://www.ebay.com/sch/i.html?${p.toString()}#resale-item=${encodeURIComponent(item.id)}`;
+    const q = compsQueries(item)[0];
+    return q ? soldSearchUrl(item, q, true, false) : null;
+  },
+
+  compsSearchPlan(item: Item) {
+    const qs = compsQueries(item);
+    // Each query in the same condition, then in any condition, before moving to a broader query,
+    // so the same model is preferred over similar items.
+    const plan: { query: string; url: string }[] = [];
+    for (const q of qs) {
+      plan.push({ query: q, url: soldSearchUrl(item, q, true, true) });
+      if (item.condition) plan.push({ query: `${q} (any condition)`, url: soldSearchUrl(item, q, false, true) });
+    }
+    return plan.slice(0, 6);
   },
 };

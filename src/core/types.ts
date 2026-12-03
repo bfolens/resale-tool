@@ -41,6 +41,15 @@ export interface Identification {
   labelText: string;
   /** 0..1 */
   confidence: number;
+  /** Short marketplace search queries, most specific first. */
+  searchQueries: string[];
+}
+
+/** Progress of the automatic proposal (photos -> filled-in listing). */
+export interface AutopilotState {
+  stage: "identifying" | "purchase" | "comps" | "pricing" | "drafting" | "done" | "failed";
+  notes: string[];
+  at: string;
 }
 
 export interface Item extends Partial<Identification> {
@@ -54,6 +63,7 @@ export interface Item extends Partial<Identification> {
   /** Fields the user edited by hand; their values win over the model. */
   userEdited: string[];
   master: MasterListing | null;
+  autopilot?: AutopilotState | null;
   approvedAt: string | null;
   approvedPlatforms: PlatformId[];
   createdAt: string;

@@ -24,3 +24,16 @@ exports.form = ({ withPrice = true } = {}) => `<!doctype html><html><body>
 exports.success = (id) => `<!doctype html><html><body>
 <h1>Your listing is now live</h1><a href="https://www.ebay.com/itm/${id}">View listing</a>
 </body></html>`;
+
+// Sold-search results page in eBay's card layout (li.s-card). `fewer` adds eBay's
+// "Results matching fewer words" divider followed by unrelated cards.
+exports.search = ({ cards, fewer = [] }) => {
+  const li = ([title, price], i) =>
+    `<li class="s-card"><a class="su-link" href="https://www.ebay.com/itm/${100000000000 + i * 1000 + price}"><div class="s-card__title">${title}</div></a>` +
+    `<div class="s-card__caption">Sold  Nov ${10 + (i % 15)}, 2026</div><div class="s-card__price">$${price}.00</div></li>`;
+  return `<!doctype html><html><body><ul class="srp-results">
+${cards.map(li).join("\n")}
+${fewer.length ? `<li class="srp-river-answer srp-river-answer--REWRITE_START"><h3>Results matching fewer words</h3></li>` : ""}
+${fewer.map((c, i) => li(c, 50 + i)).join("\n")}
+</ul></body></html>`;
+};

@@ -1,10 +1,14 @@
 // Runs on eBay search pages. Does nothing unless the page was opened from the
 // Resale tool (URL hash "#resale-item=<id>"). Reads only what is on screen and
-// sends it when you click the button. Never clicks anything on eBay.
+// never clicks anything on eBay.
+//  - "#resale-item=<id>": shows a small panel; you click Send comps.
+//  - "#resale-item=<id>&auto=1": opened by the extension itself in a background
+//    window; reads the results and hands them to the extension, which closes it.
 (() => {
   const m = location.hash.match(/resale-item=([A-Za-z0-9_-]+)/);
   if (!m) return;
   const itemId = m[1];
+  const auto = /[#&]auto=1\b/.test(location.hash);
   const S = globalThis.RESALE_SELECTORS.ebay;
   const sold = new URLSearchParams(location.search).get("LH_Sold") === "1";
 
@@ -17,19 +21,46 @@
   };
   const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 
+  /** The "Results matching fewer words" divider, if eBay added one. */
+  function fewerWordsDivider() {
+    for (const sel of S.fewerWordsDivider) {
+      for (const el of document.querySelectorAll(sel)) if (S.fewerWordsText.test(text(el))) return el;
+    }
+    return null;
+  }
+
   function readCards() {
     let cards = [];
     for (const sel of S.searchCard) {
       cards = [...document.querySelectorAll(sel)];
       if (cards.length) break;
     }
+    const divider = fewerWordsDivider();
+    if (divider) cards = cards.filter((c) => c.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING);
     return cards.map((card) => ({
       title: text(first(card, S.title)),
       priceText: text(first(card, S.price)),
       captionText: text(first(card, S.caption)),
       conditionText: text(first(card, S.condition)),
       url: first(card, S.link)?.href || undefined,
-    })).filter((c) => c.title && c.priceText);
+    })).filter((c) => c.title && c.priceText && !/^shop on ebay$/i.test(c.title));
+  }
+
+  if (auto) {
+    // Wait for results (or a page with none), then hand them over.
+    let tries = 0;
+    const tick = () => {
+      const comps = readCards();
+      const settled = comps.length > 0 || document.readyState === "complete";
+      if ((settled && tries >= 2) || tries >= 20) {
+        chrome.runtime.sendMessage({ type: "autoComps", itemId, sold, comps });
+        return;
+      }
+      tries++;
+      setTimeout(tick, 500);
+    };
+    tick();
+    return;
   }
 
   const panel = document.createElement("div");
@@ -46,7 +77,7 @@
     const n = readCards().length;
     msg.textContent = n
       ? `Resale tool: ${n} ${sold ? "sold" : "active"} results on this page.`
-      : "Resale tool: no results found on this page. eBay's layout may have changed; add comps by hand in the app.";
+      : "Resale tool: no matching results on this page. Try a shorter search, or add comps by hand in the app.";
     btn.textContent = `Send ${n} comps`;
     btn.disabled = n === 0;
   }
@@ -61,7 +92,7 @@
       msg.textContent = `Sent. The app kept ${res.saved} comps (sold in the last 90 days). You can close this tab.`;
       btn.remove();
     } else {
-      msg.textContent = `Could not send: ${res?.error || "unknown error"}. Check the extension options.`;
+      msg.textContent = `Could not send: ${res?.error || "unknown error"}.`;
       btn.disabled = false;
       btn.textContent = "Try again";
     }

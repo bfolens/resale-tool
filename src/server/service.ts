@@ -29,7 +29,7 @@ export function itemView(id: string) {
     purchaseCandidates: repo.getPurchaseCandidates(id),
     comps,
     pricing: suggestPrice(comps, settings.pricingPreference, purchase?.pricePaid ?? null),
-    compsSearch: availableAdapters().map((a) => ({ platform: a.id, name: a.name, url: a.compsSearchUrl(item) })),
+    compsSearch: availableAdapters().map((a) => ({ platform: a.id, name: a.name, url: a.compsSearchUrl(item), plan: a.compsSearchPlan(item) })),
     listings: platformListings(item),
     blockers: approvalBlockers(item, repo.photoCount(id)),
     audit: repo.auditFor(id),
@@ -55,6 +55,8 @@ export async function runIdentify(id: string) {
     if (!item.userEdited.includes(k)) (patch as any)[k] = result[k];
   }
   patch.confidence = result.confidence;
+  // Queries follow the user's corrections: only the model's own when brand and model are its own.
+  patch.searchQueries = item.userEdited.some((k) => k === "brand" || k === "model") ? [] : result.searchQueries;
   patch.status = afterIdentify(item.status);
   const updated = repo.updateItem(id, patch);
   repo.audit(id, "identify.ran", { confidence: result.confidence, reasoning: result.reasoning });
@@ -73,12 +75,15 @@ export function editItem(id: string, body: Record<string, unknown>) {
       edited.add(k);
     }
   }
+  // A corrected brand or model makes the photo-based search queries stale.
+  if ("brand" in body || "model" in body) patch.searchQueries = [];
   if ("notes" in body) patch.notes = String(body.notes ?? "");
   if ("showOriginalPrice" in body) patch.showOriginalPrice = !!body.showOriginalPrice;
   if ("price" in body) {
     const p = body.price === null || body.price === "" ? null : Number(body.price);
     if (p !== null && !(p > 0)) throw new BadRequest("Price must be a positive number.");
     patch.price = p;
+    edited.add("price");
     if (item.master && p) patch.master = { ...item.master, price: p };
   }
   if ("confirmIdentification" in body) {
@@ -119,7 +124,6 @@ export function applySuggestedPrice(id: string) {
 export async function generateDraft(id: string) {
   const item = mustItem(id);
   if (!item.brand && !item.model) throw new BadRequest("Identify the item first.");
-  if (!item.price) throw new BadRequest("Set a price first.");
   const settings = repo.getSettings();
   const facts = draftFacts(item, repo.getPurchase(id), settings);
   const text = await draftListing(facts);
@@ -129,7 +133,7 @@ export async function generateDraft(id: string) {
     condition: item.condition ?? "good",
     category: item.category ?? "",
     attributes: item.attributes ?? {},
-    price: item.price,
+    price: item.price ?? 0,
     pickupArea: settings.pickupArea,
     photoIds: repo.orderedPhotoIds(id),
     generated: true,
