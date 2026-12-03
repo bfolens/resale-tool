@@ -15,7 +15,6 @@ export function draftFacts(item: Item, purchase: Purchase | null, settings: Sett
     condition_notes: item.conditionNotes || null,
     seller_notes: item.notes || null,
     price_usd: item.price,
-    pickup_area: settings.pickupArea || null,
   };
   if (item.showOriginalPrice && purchase?.pricePaid) {
     facts.original_purchase = {

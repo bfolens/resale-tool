@@ -22,6 +22,7 @@ export default function ItemPage() {
   const [busy, setBusy] = useState<string>("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [proposing, setProposing] = useState("");
 
   const load = useCallback(() => api(`/api/items/${id}`).then(setV).catch((e) => setError(e.message)), [id]);
   useEffect(() => {
@@ -49,9 +50,38 @@ export default function ItemPage() {
     }
   }
 
+  /**
+   * The automatic proposal: identify + Gmail (server), eBay sold prices (the
+   * extension, in a background window), then price + draft (server).
+   * from "start" redoes everything; from "comps" only refreshes prices and the draft.
+   */
+  async function propose(from: "start" | "comps") {
+    setError("");
+    setNote("");
+    try {
+      let r: View = v;
+      if (from === "start") {
+        setProposing("Identifying the item from the photos and looking for your order…");
+        r = await api(`/api/items/${id}/propose`, { method: "POST", json: { stage: "start" } });
+        setV(r);
+        if (r.item.autopilot?.stage === "failed") return;
+      }
+      setProposing("Reading recent eBay sold prices, and what it costs new, in a background window…");
+      const soldNote = await readCompsViaExtension(id, r.compsSearch?.[0]?.plan ?? [], "sold");
+      const newNote = /^Searched/.test(soldNote) ? await readCompsViaExtension(id, r.compsSearch?.[0]?.newPlan ?? [], "new") : "";
+      const compsNote = [soldNote, newNote].filter(Boolean).join(" ");
+      setProposing("Setting the price and writing the listing…");
+      setV(await api(`/api/items/${id}/propose`, { method: "POST", json: { stage: "finish", compsNote } }));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setProposing("");
+    }
+  }
+
   if (!v) return <p className="muted">{error || "Loading…"}</p>;
   const { item } = v;
-  const props = { v, act, busy, id, setNote };
+  const props = { v, act, busy: busy || (proposing ? "proposal" : ""), id, setNote, reload: load, propose };
 
   return (
     <>
@@ -73,12 +103,14 @@ export default function ItemPage() {
       </div>
       {error && <div className="banner error">{error}</div>}
       {note && <div className="banner">{note}</div>}
+      <Proposal v={v} proposing={proposing} propose={propose} />
       <PhotosStep {...props} />
       <IdentifyStep {...props} />
       <PurchaseStep {...props} />
       <PriceStep {...props} />
       <DraftStep {...props} />
       <ReviewStep {...props} />
+      <PostStep {...props} />
       <History v={v} />
       <p><Link href="/">← All items</Link></p>
     </>
@@ -91,7 +123,80 @@ type StepProps = {
   busy: string;
   id: string;
   setNote: (s: string) => void;
+  reload: () => Promise<unknown>;
+  propose: (from: "start" | "comps") => Promise<void>;
 };
+
+// ---------- Proposal ----------
+
+/** Asks the browser extension to read eBay sold listings; returns a one-line note for the proposal. */
+function readCompsViaExtension(itemId: string, plan: { query: string; url: string }[], kind: "sold" | "new"): Promise<string> {
+  const root = document.documentElement.dataset;
+  if (!plan.length) return Promise.resolve("No search to run yet: the item has no brand or model.");
+  if (!root.resaleExtension) return Promise.resolve("The Resale tool helper extension isn't in this browser, so no eBay prices were read.");
+  if (!root.resaleCaps?.includes("comps-auto"))
+    return Promise.resolve("The browser extension is out of date: reload it in chrome://extensions, then press Refresh prices.");
+  const requestId = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const done = (s: string) => {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      resolve(s);
+    };
+    const timer = setTimeout(() => done("eBay took too long to answer. Press Refresh prices to try again."), 4 * 60_000);
+    const onMsg = (e: MessageEvent) => {
+      const m = e.data;
+      if (e.source !== window || m?.source !== "resale-ext" || m.type !== "compsFetched" || m.requestId !== requestId) return;
+      if (!m.ok) return done(`Couldn't read eBay prices: ${m.error}`);
+      if (m.problem === "signin") return done("eBay wants you signed in to show sold prices. Sign in to eBay in this browser, then press Refresh prices.");
+      if (m.problem === "blocked") return done("eBay showed a robot check. Open the search under Price, get past it, then press Refresh prices.");
+      const queries = (m.tried ?? []).map((t: any) => `"${t.query}"`).join(", ");
+      done(
+        kind === "sold"
+          ? `Searched eBay sold listings for ${queries || "the item"}: ${m.saved} recent sales kept.`
+          : `Checked new prices (${queries || "the item"}): ${m.saved} new listings of the same model.`,
+      );
+    };
+    window.addEventListener("message", onMsg);
+    window.postMessage({ source: "resale-app", type: "fetchComps", requestId, itemId, plan, enough: kind === "new" ? 4 : 8 }, location.origin);
+  });
+}
+
+function Proposal({ v, proposing, propose }: { v: View; proposing: string; propose: (from: "start" | "comps") => Promise<void> }) {
+  const ap = v.item.autopilot;
+  const hasPhotos = v.photos.length > 0;
+  if (!hasPhotos && !ap) return null;
+  const m = v.item.master;
+  return (
+    <section className="section" style={{ borderColor: "var(--accent, #1f6feb)" }}>
+      <div className="section-head">
+        <h2>Proposal</h2>
+        <div className="row">
+          <button className="small" disabled={!!proposing || !v.item.brand && !v.item.model} onClick={() => propose("comps")}>Refresh prices</button>
+          <button className="small" disabled={!!proposing || !hasPhotos} onClick={() => propose("start")}>{ap ? "Redo from photos" : "Make a proposal"}</button>
+        </div>
+      </div>
+      {proposing ? (
+        <p><span className="spinner" aria-hidden /> {proposing}</p>
+      ) : !ap ? (
+        <p className="muted">Add photos and the listing fills itself in: item, purchase, price and text.</p>
+      ) : (
+        <>
+          {m && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>{m.title}</div>
+              <div style={{ fontSize: 24, fontWeight: 700 }}>{v.item.price ? money(v.item.price) : "No price yet"}</div>
+            </div>
+          )}
+          <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+            {ap.notes.map((n: string, i: number) => <li key={i}>{n}</li>)}
+          </ul>
+          {ap.stage === "done" && <p className="small muted">Check it below, change anything you like, then approve under Review.</p>}
+        </>
+      )}
+    </section>
+  );
+}
 
 function Head({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
   return (
@@ -107,7 +212,7 @@ function Head({ n, title, done, children }: { n: number; title: string; done: bo
 
 // ---------- 1. Photos ----------
 
-function PhotosStep({ v, act, busy, id }: StepProps) {
+function PhotosStep({ v, act, busy, id, propose }: StepProps) {
   const photos: any[] = v.photos;
   const [notes, setNotes] = useState(v.item.notes);
   const order = photos.map((p) => p.id);
@@ -135,7 +240,10 @@ function PhotosStep({ v, act, busy, id }: StepProps) {
               if (!files.length) return;
               const fd = new FormData();
               files.slice(0, 12 - photos.length).forEach((f) => fd.append("photos", f));
-              act("upload", () => api(`/api/items/${id}/photos`, { method: "POST", body: fd }));
+              const first = !v.item.autopilot && !v.item.brand && !v.item.model;
+              act("upload", () => api(`/api/items/${id}/photos`, { method: "POST", body: fd }), () => {
+                if (first) propose("start");
+              });
             }}
           />
         </label>
@@ -338,34 +446,23 @@ function PriceStep({ v, act, busy, id }: StepProps) {
   const search = v.compsSearch?.[0];
   return (
     <section className="section">
-      <Head n={4} title="Price" done={!!v.item.price}>
-        {search?.url ? (
-          <a className="btn" href={search.url} target="_blank" rel="noreferrer">Open {search.name} sold listings</a>
-        ) : (
-          <span className="small muted">Identify the item to search comps</span>
-        )}
-      </Head>
-      <p className="small muted">
-        The search opens in your browser. With the Resale tool helper extension installed, click <em>Send comps</em> on that page, then come back here.
-      </p>
+      <Head n={4} title="Price" done={!!v.item.price} />
 
       <div className="grid2">
         <div>
           <h3>Suggestion</h3>
-          {s.price === null ? (
-            <p className="muted">No comps yet.</p>
-          ) : (
+          {s.price !== null && (
             <>
               <div style={{ fontSize: 28, fontWeight: 700 }}>{money(s.price)}</div>
-              <div className="small">
-                Range {money(s.low)} – {money(s.high)} · median {money(s.median)} · {s.used} {s.basis} comps
-                {s.dropped.length > 0 && <> · {s.dropped.length} outliers ignored</>}
-              </div>
-              {v.purchase?.pricePaid && <div className="small">Paid {money(v.purchase.pricePaid)} → this is {s.percentOfPurchase}% of it</div>}
-              <div className="small muted">Preference: {v.settings.pricingPreference} (change in Settings)</div>
-              {s.thin && <div className="small warn">Fewer than 3 comps: set the price yourself.</div>}
+              <div className="small">Range {money(s.low)} – {money(s.high)}</div>
             </>
           )}
+          <ul className="small" style={{ margin: "6px 0", paddingLeft: 18 }}>
+            {s.reasons.map((r: string, i: number) => <li key={i}>{r}</li>)}
+            {s.dropped.length > 0 && <li>{s.dropped.length} unusually high or low sales ignored.</li>}
+          </ul>
+          {v.purchase?.pricePaid && s.percentOfPurchase && <div className="small">That's {s.percentOfPurchase}% of what you paid.</div>}
+          <div className="small muted">Preference: {v.settings.pricingPreference} (change in Settings). Condition and age rules of thumb: new 85%, like new 75%, good 60%, fair 45%, for parts 20% of the new price, then about 15% less per year of age.</div>
         </div>
         <div>
           <h3>Your price</h3>
@@ -378,6 +475,17 @@ function PriceStep({ v, act, busy, id }: StepProps) {
         </div>
       </div>
 
+      <details style={{ marginTop: 12 }}>
+        <summary className="small">
+          {comps.length ? `The ${comps.length} eBay listings behind this price` : "Where prices come from"}
+        </summary>
+        <p className="small muted">
+          The proposal reads recent eBay sold listings and current new Buy It Now listings in a background window, starting with an exact search and widening it until it has enough sales.
+          Untick any listing that isn't the same item, then press Use suggestion.
+          {search?.url && (
+            <> You can also <a href={search.url} target="_blank" rel="noreferrer">open the search yourself</a> and click <em>Send comps</em> on that page.</>
+          )}
+        </p>
       {comps.length > 0 && (
         <div className="tablewrap" style={{ marginTop: 12 }}>
           <table>
@@ -388,7 +496,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
                   <td><input type="checkbox" checked={c.included} onChange={(e) => act("inc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "PATCH", json: { included: e.target.checked } }))} /></td>
                   <td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}{c.condition && <div className="small muted">{c.condition}</div>}</td>
                   <td>{money(c.price)}</td>
-                  <td>{c.sold ? "Sold" : "Active"}{s.dropped.includes(c.id) && <div className="small warn">outlier</div>}</td>
+                  <td>{c.kind === "new" ? "New (reference)" : c.sold ? "Sold" : "Active"}{s.dropped.includes(c.id) && <div className="small warn">outlier</div>}</td>
                   <td className="small">{c.date ?? ""}</td>
                   <td><button className="small" onClick={() => act("delc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "DELETE" }))}>✕</button></td>
                 </tr>
@@ -398,7 +506,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
         </div>
       )}
       <details style={{ marginTop: 10 }}>
-        <summary className="small">Add a comp by hand</summary>
+        <summary className="small">Add a listing by hand</summary>
         <div className="row" style={{ marginTop: 8 }}>
           <input type="text" style={{ flex: 3 }} placeholder="Title" value={mc.title} onChange={(e) => setMc({ ...mc, title: e.target.value })} />
           <input type="number" style={{ width: 100 }} placeholder="Price" value={mc.price} onChange={(e) => setMc({ ...mc, price: e.target.value })} />
@@ -406,6 +514,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
           <label className="small"><input type="checkbox" checked={mc.sold} onChange={(e) => setMc({ ...mc, sold: e.target.checked })} /> Sold</label>
           <button disabled={!mc.title || !mc.price} onClick={() => act("addc", () => api(`/api/items/${id}/comps`, { method: "POST", json: mc }), () => setMc({ title: "", price: "", sold: true, url: "" }))}>Add</button>
         </div>
+      </details>
       </details>
     </section>
   );
@@ -461,7 +570,7 @@ function DraftStep({ v, act, busy, id }: StepProps) {
 function ReviewStep({ v, act, busy, id }: StepProps) {
   const listings: any[] = v.listings;
   const [chosen, setChosen] = useState<string[]>(["ebay"]);
-  const approved = v.item.status === "approved";
+  const approved = v.item.status === "approved" || v.item.status === "listed";
   if (!v.item.master) {
     return (
       <section className="section">
@@ -501,7 +610,7 @@ function ReviewStep({ v, act, busy, id }: StepProps) {
         </button>
         <span className="small muted">
           {approved
-            ? "Posting with the browser extension arrives in milestone 2. Any edit sends the item back to review."
+            ? "Post it from the next step. Any edit sends the item back to review."
             : "Nothing is sent to any marketplace. Approval is logged."}
         </span>
       </div>
@@ -550,6 +659,125 @@ function PlatformCard({ l, act, busy, id }: { l: any; act: StepProps["act"]; bus
         </ul>
       )}
     </div>
+  );
+}
+
+// ---------- 7. Post ----------
+
+const JOB_LABEL: Record<string, string> = {
+  pending: "Starting…",
+  running: "Filling the form in your browser",
+  filled: "Form filled. Waiting for you to click List it on eBay",
+  failed: "Stopped",
+  posted: "Posted",
+  cancelled: "Cancelled",
+};
+
+function PostStep({ v, act, busy, id, setNote, reload }: StepProps) {
+  const [hasExt, setHasExt] = useState(false);
+  const [pasted, setPasted] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState("");
+  const approvedSet: string[] = v.item.approvedPlatforms ?? [];
+  const listings: any[] = (v.listings ?? []).filter((l: any) => l.approvedAt || l.listingUrl);
+  const jobs: any[] = v.postJobs ?? [];
+  const openJob = jobs.find((j) => ["pending", "running", "filled"].includes(j.status));
+
+  useEffect(() => {
+    setHasExt(!!document.documentElement.dataset.resaleExtension);
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== window || e.data?.source !== "resale-ext") return;
+      if (e.data.type === "jobError") setNote(`The extension couldn't start: ${e.data.error}`);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [setNote]);
+
+  // While a job runs in another tab, keep this page current.
+  useEffect(() => {
+    if (!openJob) return;
+    const t = setInterval(() => reload(), 5000);
+    return () => clearInterval(t);
+  }, [openJob?.id, openJob?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (listings.length === 0) {
+    return (
+      <section className="section">
+        <Head n={7} title="Post" done={false} />
+        <p className="muted small">Approve the listing first.</p>
+      </section>
+    );
+  }
+
+  const copy = async (label: string, value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopied(label);
+    setTimeout(() => setCopied(""), 1500);
+  };
+
+  return (
+    <section className="section">
+      <Head n={7} title="Post" done={listings.every((l) => l.listingUrl)} />
+      {listings.map((l) => {
+        const job = jobs.find((j) => j.platform === l.platform);
+        const canPost = approvedSet.includes(l.platform) && !l.listingUrl;
+        return (
+          <div key={l.platform} className="cand">
+            <h3>{l.name}</h3>
+            {l.listingUrl ? (
+              <p>Live: <a href={l.listingUrl} target="_blank" rel="noreferrer">{l.listingUrl}</a></p>
+            ) : (
+              <>
+                <div className="row">
+                  <button
+                    className="primary"
+                    disabled={!!busy || !canPost || !hasExt}
+                    onClick={() =>
+                      act("post", () => api(`/api/items/${id}/post`, { method: "POST", json: { platform: l.platform } }), (r) => {
+                        window.postMessage({ source: "resale-app", type: "startJob", jobId: r.job.id }, window.location.origin);
+                        setNote(`Opening ${l.name} in a new tab. Follow the panel at the bottom right of that page.`);
+                      })
+                    }
+                  >
+                    {job && ["pending", "running", "filled"].includes(job.status) ? "Start again" : `Post to ${l.name}`}
+                  </button>
+                  {!hasExt && <span className="small warn">Install the Resale tool helper extension (see README) to fill the form for you.</span>}
+                </div>
+                {job && (
+                  <p className="small">
+                    <span className={job.status === "failed" ? "error" : ""}>{JOB_LABEL[job.status]}</span>
+                    {job.error && job.status !== "posted" && <span className="muted"> · last problem: {job.error}</span>}
+                    {["pending", "running", "filled"].includes(job.status) && (
+                      <> · <button className="small" onClick={() => act("cancel", async () => { await api(`/api/jobs/${job.id}`, { method: "DELETE" }); return api(`/api/items/${id}`); })}>Cancel</button></>
+                    )}
+                  </p>
+                )}
+                <details style={{ marginTop: 6 }}>
+                  <summary className="small">Copy and open (if the automatic fill breaks)</summary>
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <button className="small" onClick={() => copy("title", l.listing.title)}>Copy title</button>
+                    <button className="small" onClick={() => copy("description", l.listing.description)}>Copy description</button>
+                    <button className="small" onClick={() => copy("price", String(l.listing.price))}>Copy price</button>
+                    <a className="btn small" href={l.manualCreateUrl} target="_blank" rel="noreferrer">Open {l.name}</a>
+                    {copied && <span className="small ok">Copied {copied}</span>}
+                  </div>
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    Photos: {l.listing.photoIds.map((pid: string, i: number) => (
+                      <a key={pid} href={`/api/photos/${pid}`} download={`photo-${i + 1}.jpg`} style={{ marginRight: 6 }}>{i + 1}</a>
+                    ))}
+                    · Condition {l.listing.condition} · {l.listing.fields?.delivery || "Local pickup only"}{l.listing.allowOffers ? " · offers on" : ""} · {l.listing.location}
+                  </div>
+                </details>
+                <div className="row" style={{ marginTop: 8 }}>
+                  <input type="text" style={{ flex: 1 }} placeholder={`Paste the live ${l.name} link if the app didn't catch it`} value={pasted[l.platform] ?? ""} onChange={(e) => setPasted({ ...pasted, [l.platform]: e.target.value })} />
+                  <button className="small" disabled={!pasted[l.platform] || !!busy} onClick={() => act("live", () => api(`/api/items/${id}/listings/${l.platform}/live`, { method: "PUT", json: { url: pasted[l.platform] } }))}>Save link</button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <p className="small muted">The extension fills the form and stops. You always click the platform&apos;s own Post button.</p>
+    </section>
   );
 }
 

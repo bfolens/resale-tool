@@ -84,6 +84,22 @@ const MIGRATIONS: string[] = [
   CREATE INDEX comps_item ON comps(item_id);
   CREATE INDEX audit_item ON audit_log(item_id, at);
   `,
+  // M2: post job lifecycle and per-step log.
+  `
+  ALTER TABLE post_jobs ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE post_jobs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+  CREATE INDEX post_jobs_item ON post_jobs(item_id, started_at);
+  `,
+  // Automatic proposal: search queries from identification, progress state.
+  `
+  ALTER TABLE items ADD COLUMN search_queries TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE items ADD COLUMN autopilot TEXT;
+  `,
+  // New-price reference and model age for the price estimate.
+  `
+  ALTER TABLE comps ADD COLUMN kind TEXT NOT NULL DEFAULT 'used';
+  ALTER TABLE items ADD COLUMN release_year INTEGER;
+  `,
 ];
 
 let db: Database.Database | null = null;

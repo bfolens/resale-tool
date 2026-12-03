@@ -1,6 +1,6 @@
 import { getAdapter, availableAdapters } from "@/core/adapters";
 import { draftFacts, unsupportedNumbers } from "@/core/draft";
-import { suggestPrice } from "@/core/pricing";
+import { proposePrice } from "@/core/pricing";
 import { afterDraft, afterEdit, afterIdentify, afterPrice, approvalBlockers } from "@/core/status";
 import type { Identification, Item, MasterListing, PlatformId, PlatformListing, ValidationIssue } from "@/core/types";
 import { draftListing, identifyItem } from "./ai";
@@ -28,11 +28,14 @@ export function itemView(id: string) {
     purchase,
     purchaseCandidates: repo.getPurchaseCandidates(id),
     comps,
-    pricing: suggestPrice(comps, settings.pricingPreference, purchase?.pricePaid ?? null),
-    compsSearch: availableAdapters().map((a) => ({ platform: a.id, name: a.name, url: a.compsSearchUrl(item) })),
+    pricing: pricingFor(item),
+    compsSearch: availableAdapters().map((a) => ({
+      platform: a.id, name: a.name, url: a.compsSearchUrl(item), plan: a.compsSearchPlan(item), newPlan: a.newPriceSearchPlan(item),
+    })),
     listings: platformListings(item),
     blockers: approvalBlockers(item, repo.photoCount(id)),
     audit: repo.auditFor(id),
+    postJobs: repo.listPostJobs(id),
     settings,
   };
 }
@@ -53,7 +56,10 @@ export async function runIdentify(id: string) {
   for (const k of ["brand", "model", "category", "attributes", "condition", "conditionNotes", "labelText"] as const) {
     if (!item.userEdited.includes(k)) (patch as any)[k] = result[k];
   }
+  patch.releaseYear = item.userEdited.includes("model") ? item.releaseYear ?? null : result.releaseYear;
   patch.confidence = result.confidence;
+  // Queries follow the user's corrections: only the model's own when brand and model are its own.
+  patch.searchQueries = item.userEdited.some((k) => k === "brand" || k === "model") ? [] : result.searchQueries;
   patch.status = afterIdentify(item.status);
   const updated = repo.updateItem(id, patch);
   repo.audit(id, "identify.ran", { confidence: result.confidence, reasoning: result.reasoning });
@@ -72,12 +78,15 @@ export function editItem(id: string, body: Record<string, unknown>) {
       edited.add(k);
     }
   }
+  // A corrected brand or model makes the photo-based search queries stale.
+  if ("brand" in body || "model" in body) patch.searchQueries = [];
   if ("notes" in body) patch.notes = String(body.notes ?? "");
   if ("showOriginalPrice" in body) patch.showOriginalPrice = !!body.showOriginalPrice;
   if ("price" in body) {
     const p = body.price === null || body.price === "" ? null : Number(body.price);
     if (p !== null && !(p > 0)) throw new BadRequest("Price must be a positive number.");
     patch.price = p;
+    edited.add("price");
     if (item.master && p) patch.master = { ...item.master, price: p };
   }
   if ("confirmIdentification" in body) {
@@ -95,12 +104,23 @@ export function editItem(id: string, body: Record<string, unknown>) {
 
 // ---------- F4 ----------
 
+/** Price proposal from used sales, the new price, condition and age. */
+export function pricingFor(item: Item) {
+  const purchase = repo.getPurchase(item.id);
+  return proposePrice({
+    comps: repo.listComps(item.id),
+    preference: repo.getSettings().pricingPreference,
+    condition: item.condition ?? null,
+    purchasePrice: purchase?.pricePaid ?? null,
+    purchaseDate: purchase?.orderDate ?? null,
+    releaseYear: item.releaseYear ?? null,
+  });
+}
+
 export function applySuggestedPrice(id: string) {
   const item = mustItem(id);
-  const settings = repo.getSettings();
-  const purchase = repo.getPurchase(id);
-  const s = suggestPrice(repo.listComps(id), settings.pricingPreference, purchase?.pricePaid ?? null);
-  if (s.price === null) throw new BadRequest("No usable comps. Add comps or type a price.");
+  const s = pricingFor(item);
+  if (s.price === null) throw new BadRequest("Nothing to price from yet. Type a price.");
   const updated = repo.updateItem(id, {
     price: s.price,
     priceLow: s.low,
@@ -118,7 +138,6 @@ export function applySuggestedPrice(id: string) {
 export async function generateDraft(id: string) {
   const item = mustItem(id);
   if (!item.brand && !item.model) throw new BadRequest("Identify the item first.");
-  if (!item.price) throw new BadRequest("Set a price first.");
   const settings = repo.getSettings();
   const facts = draftFacts(item, repo.getPurchase(id), settings);
   const text = await draftListing(facts);
@@ -128,7 +147,7 @@ export async function generateDraft(id: string) {
     condition: item.condition ?? "good",
     category: item.category ?? "",
     attributes: item.attributes ?? {},
-    price: item.price,
+    price: item.price ?? 0,
     pickupArea: settings.pickupArea,
     photoIds: repo.orderedPhotoIds(id),
     generated: true,
@@ -158,7 +177,18 @@ export function editMaster(id: string, patch: Partial<MasterListing>) {
 }
 
 /** F5.3 + F6.1: each platform version, with overrides and validation. */
-export function platformListings(item: Item): { platform: PlatformId; name: string; listing: PlatformListing; issues: ValidationIssue[]; approvedAt: string | null; overrides: repo.ListingOverrides }[] {
+export interface PlatformListingView {
+  platform: PlatformId;
+  name: string;
+  listing: PlatformListing;
+  issues: ValidationIssue[];
+  approvedAt: string | null;
+  overrides: repo.ListingOverrides;
+  listingUrl: string | null;
+  manualCreateUrl: string;
+}
+
+export function platformListings(item: Item): PlatformListingView[] {
   if (!item.master) return [];
   const settings = repo.getSettings();
   const rows = repo.getListingRows(item.id);
@@ -174,7 +204,10 @@ export function platformListings(item: Item): { platform: PlatformId; name: stri
       if (nums.length)
         issues.push({ level: "warning", field: "description", message: `Generated text has numbers not in the item facts: ${nums.join(", ")}. Check them.` });
     }
-    return { platform: a.id, name: a.name, listing, issues, approvedAt: row?.approvedAt ?? null, overrides: row?.overrides ?? {} };
+    return {
+      platform: a.id, name: a.name, listing, issues, approvedAt: row?.approvedAt ?? null, overrides: row?.overrides ?? {},
+      listingUrl: row?.listingUrl ?? null, manualCreateUrl: a.manualCreateUrl,
+    };
   });
 }
 

@@ -41,6 +41,17 @@ export interface Identification {
   labelText: string;
   /** 0..1 */
   confidence: number;
+  /** Short marketplace search queries, most specific first. */
+  searchQueries: string[];
+  /** Approximate year this model came out, if the model knows it (for age-based pricing). */
+  releaseYear: number | null;
+}
+
+/** Progress of the automatic proposal (photos -> filled-in listing). */
+export interface AutopilotState {
+  stage: "identifying" | "purchase" | "comps" | "pricing" | "drafting" | "done" | "failed";
+  notes: string[];
+  at: string;
 }
 
 export interface Item extends Partial<Identification> {
@@ -54,6 +65,7 @@ export interface Item extends Partial<Identification> {
   /** Fields the user edited by hand; their values win over the model. */
   userEdited: string[];
   master: MasterListing | null;
+  autopilot?: AutopilotState | null;
   approvedAt: string | null;
   approvedPlatforms: PlatformId[];
   createdAt: string;
@@ -111,7 +123,11 @@ export interface Comp {
   url: string | null;
   condition: string | null;
   included: boolean;
+  /** "used": comparable sales that set the price; "new": what it costs new today. */
+  kind: CompKind;
 }
+
+export type CompKind = "used" | "new";
 
 export interface MasterListing {
   title: string;
@@ -129,6 +145,9 @@ export interface MasterListing {
 
 export interface PlatformListing {
   platform: PlatformId;
+  /** This marketplace's delivery and offer settings at the time of mapping. */
+  delivery?: { mode: DeliveryMode; shippingCost: ShippingCost; flatShippingCost: number | null };
+  allowOffers?: boolean;
   title: string;
   description: string;
   price: number;
@@ -140,22 +159,81 @@ export interface PlatformListing {
   location: string;
 }
 
+export const POST_JOB_STATUSES = ["pending", "running", "filled", "failed", "posted", "cancelled"] as const;
+export type PostJobStatus = (typeof POST_JOB_STATUSES)[number];
+
+export interface PostJobStep {
+  step: string;
+  ok: boolean;
+  message?: string;
+  at: string;
+}
+
+/** One extension run for one item on one platform (F7.1, audit trail). */
+export interface PostJob {
+  id: string;
+  itemId: string;
+  platform: PlatformId;
+  status: PostJobStatus;
+  stepReached: string | null;
+  error: string | null;
+  steps: PostJobStep[];
+  startedAt: string;
+  finishedAt: string | null;
+}
+
 export interface ValidationIssue {
   level: "error" | "warning";
   field: string;
   message: string;
 }
 
+/** How buyers get the item on a given marketplace. */
+export type DeliveryMode = "pickup" | "shipping" | "both";
+/** How shipping is charged: by the marketplace's calculator, a fixed amount, or included in the price. */
+export type ShippingCost = "calculated" | "flat" | "free";
+
+/** What's unique to one marketplace: delivery, offers, price adjustment, description footer. */
+export interface PlatformPrefs {
+  delivery: DeliveryMode;
+  shippingCost: ShippingCost;
+  /** Used when shippingCost is "flat". */
+  flatShippingCost: number | null;
+  allowOffers: boolean;
+  /** Percent added to (or, if negative, taken off) the proposed price on this marketplace, e.g. 10 to cover fees. */
+  priceAdjustPct: number;
+  /** Added to the end of every description on this marketplace. */
+  footer: string;
+}
+
+const PICKUP_FOOTER = "Local pickup only. Cash or payment app at pickup. No holds, no shipping.";
+
+export const DEFAULT_PLATFORM_PREFS: Record<PlatformId, PlatformPrefs> = {
+  ebay: { delivery: "shipping", shippingCost: "calculated", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: "" },
+  facebook: { delivery: "pickup", shippingCost: "flat", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: PICKUP_FOOTER },
+  craigslist: { delivery: "pickup", shippingCost: "flat", flatShippingCost: null, allowOffers: false, priceAdjustPct: 0, footer: PICKUP_FOOTER },
+};
+
 export interface Settings {
   pickupArea: string;
   pickupZip: string;
+  /** Older single footer; kept so saved settings still load. Per-platform footers replace it. */
   paymentFooter: string;
   pricingPreference: PricingPreference;
+  platforms: Record<PlatformId, PlatformPrefs>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   pickupArea: "",
   pickupZip: "",
-  paymentFooter: "Local pickup only. Cash or payment app at pickup. No holds, no shipping.",
+  paymentFooter: PICKUP_FOOTER,
   pricingPreference: "balanced",
+  platforms: DEFAULT_PLATFORM_PREFS,
 };
+
+/** One-line summary of a marketplace's delivery terms, for review screens. */
+export function deliveryLabel(p: Pick<PlatformPrefs, "delivery" | "shippingCost" | "flatShippingCost">): string {
+  if (p.delivery === "pickup") return "Local pickup only";
+  const cost = p.shippingCost === "free" ? "free shipping" : p.shippingCost === "flat" ? `$${(p.flatShippingCost ?? 0).toFixed(2)} flat shipping` : "calculated shipping";
+  return p.delivery === "both" ? `Shipping (${cost}) or local pickup` : `Shipping (${cost})`;
+}

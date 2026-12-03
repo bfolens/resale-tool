@@ -4,12 +4,14 @@ import { getDb } from "./db";
 import {
   DEFAULT_SETTINGS,
   type Comp,
+  type CompKind,
   type Item,
   type ItemStatus,
   type MasterListing,
   type Photo,
   type PlatformId,
   type PlatformListing,
+  type PostJob,
   type Purchase,
   type PurchaseCandidate,
   type Settings,
@@ -42,6 +44,9 @@ function toItem(r: ItemRow): Item {
     priceHigh: r.price_high,
     showOriginalPrice: !!r.show_original_price,
     master: json<MasterListing | null>(r.master, null),
+    searchQueries: json(r.search_queries, []),
+    releaseYear: r.release_year ?? null,
+    autopilot: json(r.autopilot, null),
     approvedAt: r.approved_at,
     approvedPlatforms: json(r.approved_platforms, []),
     createdAt: r.created_at,
@@ -94,6 +99,9 @@ const ITEM_COLUMNS: Record<string, string> = {
   priceHigh: "price_high",
   showOriginalPrice: "show_original_price",
   master: "master",
+  searchQueries: "search_queries",
+  releaseYear: "release_year",
+  autopilot: "autopilot",
   approvedAt: "approved_at",
   approvedPlatforms: "approved_platforms",
 };
@@ -237,7 +245,7 @@ export function savePurchase(p: Omit<Purchase, "confirmedAt">) {
 function toComp(r: any): Comp {
   return {
     id: r.id, itemId: r.item_id, platform: r.platform, title: r.title, price: r.price, sold: !!r.sold,
-    date: r.date, url: r.url, condition: r.condition, included: !!r.included,
+    date: r.date, url: r.url, condition: r.condition, included: !!r.included, kind: r.kind === "new" ? "new" : "used",
   };
 }
 
@@ -245,18 +253,36 @@ export function listComps(itemId: string): Comp[] {
   return (getDb().prepare(`SELECT * FROM comps WHERE item_id = ? ORDER BY sold DESC, date DESC, price`).all(itemId) as any[]).map(toComp);
 }
 
+/** Adds comps from a broader search, skipping ones already saved. Returns this platform's total. */
+export function addComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[], kind: CompKind = "used"): number {
+  const db = getDb();
+  const have = listComps(itemId).filter((c) => c.platform === platform && c.kind === kind);
+  const key = (c: { url: string | null; title: string; price: number }) => c.url || `${c.title}|${c.price}`;
+  const seen = new Set(have.map(key));
+  const fresh = comps.filter((c) => !seen.has(key(c)) && (seen.add(key(c)), true));
+  const t = now();
+  const ins = db.prepare(
+    `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at, kind) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
+  );
+  db.transaction(() => {
+    for (const c of fresh) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t, kind);
+  })();
+  audit(itemId, "comps.added", { platform, kind, count: fresh.length });
+  return have.length + fresh.length;
+}
+
 /** Replaces this platform's comps for the item with a fresh snapshot. */
-export function replaceComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[]): number {
+export function replaceComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[], kind: CompKind = "used"): number {
   const db = getDb();
   const t = now();
   db.transaction(() => {
-    if (platform !== "manual") db.prepare(`DELETE FROM comps WHERE item_id = ? AND platform = ?`).run(itemId, platform);
+    if (platform !== "manual") db.prepare(`DELETE FROM comps WHERE item_id = ? AND platform = ? AND kind = ?`).run(itemId, platform, kind);
     const ins = db.prepare(
-      `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+      `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at, kind) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
     );
-    for (const c of comps) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t);
+    for (const c of comps) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t, kind);
   })();
-  audit(itemId, "comps.saved", { platform, count: comps.length });
+  audit(itemId, "comps.saved", { platform, kind, count: comps.length });
   return comps.length;
 }
 
@@ -272,13 +298,30 @@ export function deleteComp(itemId: string, compId: string) {
 
 export type ListingOverrides = Partial<Pick<PlatformListing, "title" | "description" | "price" | "category">>;
 
-export function getListingRows(itemId: string): { platform: PlatformId; overrides: ListingOverrides; status: string; approvedAt: string | null }[] {
+export interface ListingRow {
+  platform: PlatformId;
+  overrides: ListingOverrides;
+  status: string;
+  approvedAt: string | null;
+  listingUrl: string | null;
+  platformListingId: string | null;
+}
+
+export function getListingRows(itemId: string): ListingRow[] {
   return (getDb().prepare(`SELECT * FROM listings WHERE item_id = ?`).all(itemId) as any[]).map((r) => ({
     platform: r.platform,
     overrides: json(r.overrides, {}),
     status: r.status,
     approvedAt: r.approved_at,
+    listingUrl: r.listing_url,
+    platformListingId: r.platform_listing_id,
   }));
+}
+
+export function markListingLive(itemId: string, platform: PlatformId, url: string, listingId: string) {
+  getDb()
+    .prepare(`UPDATE listings SET status = 'listed', listing_url = ?, platform_listing_id = ? WHERE item_id = ? AND platform = ?`)
+    .run(url, listingId, itemId, platform);
 }
 
 export function setListingOverrides(itemId: string, platform: PlatformId, overrides: ListingOverrides) {
@@ -307,6 +350,48 @@ export function clearApprovals(itemId: string) {
   getDb().prepare(`UPDATE listings SET status = 'draft', approved_at = NULL WHERE item_id = ? AND status = 'approved'`).run(itemId);
 }
 
+// ---------- post jobs ----------
+
+function toJob(r: any): PostJob {
+  return {
+    id: r.id, itemId: r.item_id, platform: r.platform, status: r.status, stepReached: r.step_reached, error: r.error,
+    steps: json(r.steps, []), startedAt: r.started_at, finishedAt: r.finished_at,
+  };
+}
+
+export function createPostJob(itemId: string, platform: PlatformId): PostJob {
+  const id = nanoid(14);
+  getDb().prepare(`INSERT INTO post_jobs (id, item_id, platform, status, started_at) VALUES (?,?,?,'pending',?)`).run(id, itemId, platform, now());
+  return getPostJob(id)!;
+}
+
+export function getPostJob(id: string): PostJob | null {
+  const r = getDb().prepare(`SELECT * FROM post_jobs WHERE id = ?`).get(id);
+  return r ? toJob(r) : null;
+}
+
+export function listPostJobs(itemId: string): PostJob[] {
+  return (getDb().prepare(`SELECT * FROM post_jobs WHERE item_id = ? ORDER BY started_at DESC LIMIT 20`).all(itemId) as any[]).map(toJob);
+}
+
+/** Jobs not yet finished, across all items: F7.7 allows only one at a time. */
+export function openPostJobs(): PostJob[] {
+  return (getDb().prepare(`SELECT * FROM post_jobs WHERE status IN ('pending','running','filled')`).all() as any[]).map(toJob);
+}
+
+export function updatePostJob(id: string, patch: Partial<Pick<PostJob, "status" | "stepReached" | "error" | "steps" | "finishedAt">>) {
+  const cols: Record<string, string> = { status: "status", stepReached: "step_reached", error: "error", steps: "steps", finishedAt: "finished_at" };
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in cols) || v === undefined) continue;
+    sets.push(`${cols[k]} = ?`);
+    vals.push(k === "steps" ? JSON.stringify(v) : v);
+  }
+  if (sets.length) getDb().prepare(`UPDATE post_jobs SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+  return getPostJob(id)!;
+}
+
 // ---------- audit ----------
 
 export function audit(itemId: string | null, action: string, detail?: unknown) {
@@ -327,12 +412,37 @@ export function getSettings(): Settings {
   const rows = getDb().prepare(`SELECT key, value FROM settings WHERE key LIKE 'pref.%'`).all() as any[];
   const s: Settings = { ...DEFAULT_SETTINGS };
   for (const r of rows) (s as any)[r.key.slice(5)] = JSON.parse(r.value);
+  // Saved per-platform settings may predate a field or a platform: fill from defaults.
+  const saved = (s.platforms ?? {}) as Record<string, Partial<Settings["platforms"]["ebay"]>>;
+  s.platforms = Object.fromEntries(
+    Object.entries(DEFAULT_SETTINGS.platforms).map(([id, d]) => [id, { ...d, ...saved[id] }]),
+  ) as Settings["platforms"];
   return s;
 }
 
 export function saveSettings(patch: Partial<Settings>) {
+  if (patch.platforms) patch = { ...patch, platforms: cleanPlatformPrefs(patch.platforms, getSettings().platforms) };
   const ins = getDb().prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
   for (const [k, v] of Object.entries(patch)) if (k in DEFAULT_SETTINGS && v !== undefined) ins.run(`pref.${k}`, JSON.stringify(v));
+}
+
+function cleanPlatformPrefs(input: unknown, current: Settings["platforms"]): Settings["platforms"] {
+  const src = (input && typeof input === "object" ? input : {}) as Record<string, any>;
+  const out = { ...current };
+  for (const id of Object.keys(current) as (keyof Settings["platforms"])[]) {
+    const p = src[id];
+    if (!p || typeof p !== "object") continue;
+    const c = { ...current[id] };
+    if (["pickup", "shipping", "both"].includes(p.delivery)) c.delivery = p.delivery;
+    if (["calculated", "flat", "free"].includes(p.shippingCost)) c.shippingCost = p.shippingCost;
+    if (p.flatShippingCost === null || p.flatShippingCost === "") c.flatShippingCost = null;
+    else if (Number.isFinite(Number(p.flatShippingCost)) && Number(p.flatShippingCost) >= 0) c.flatShippingCost = Math.round(Number(p.flatShippingCost) * 100) / 100;
+    if (typeof p.allowOffers === "boolean") c.allowOffers = p.allowOffers;
+    if (Number.isFinite(Number(p.priceAdjustPct))) c.priceAdjustPct = Math.max(-50, Math.min(100, Number(p.priceAdjustPct)));
+    if (typeof p.footer === "string") c.footer = p.footer.slice(0, 500);
+    out[id] = c;
+  }
+  return out;
 }
 
 export function getSecret(key: string): string | null {
