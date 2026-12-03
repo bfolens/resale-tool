@@ -28,7 +28,7 @@ describe.skipIf(!dir)("seed e2e data", () => {
     repo.saveSettings({ pickupArea: "Mission", pickupZip: "94110" });
     const item = repo.createItem();
     await ingestPhoto(item.id, await sharp({ create: { width: 400, height: 400, channels: 3, background: "#222" } }).jpeg().toBuffer());
-    service.editItem(item.id, { brand: "Sony", model: "WH-1000XM4", category: "Headphones", condition: "good", confirmIdentification: true, price: 150 });
+    service.editItem(item.id, { brand: "Sony", model: "WH-1000XM4", category: "Headphones", condition: "good", attributes: { Color: "Black" }, confirmIdentification: true, price: 150 });
     await service.generateDraft(item.id);
     service.approve(item.id, ["ebay"]);
     console.log(`ITEM_ID=${item.id}`);

@@ -14,6 +14,10 @@
     if (e.source !== window || e.origin !== location.origin) return;
     const m = e.data;
     if (!m || m.source !== "resale-app") return;
+    if (m.type === "reloadExtension") {
+      chrome.runtime.sendMessage({ type: "reloadSelf" });
+      return;
+    }
     if (m.type === "fetchComps" && typeof m.itemId === "string" && Array.isArray(m.plan)) {
       const res = await chrome.runtime.sendMessage({ type: "fetchComps", itemId: m.itemId, plan: m.plan, enough: m.enough });
       window.postMessage({ source: "resale-ext", type: "compsFetched", requestId: m.requestId, ...(res || { ok: false, error: "No answer from the extension" }) }, location.origin);

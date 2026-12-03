@@ -58,13 +58,16 @@
     { key: "condition", label: `Condition: ${L.condition}`, run: checkCondition },
     { key: "brand", label: `Brand: ${L.brand}`, run: () => fillSpecific("Brand", L.brand), skip: !L.brand },
     { key: "model", label: `Model: ${L.model}`, run: () => fillSpecific("Model", L.model), skip: !L.model },
+    { key: "specifics", label: "Other item specifics", run: fillOtherSpecifics },
     { key: "description", label: "Description", run: fillDescription },
     { key: "format", label: "Format: Buy It Now", run: () => pickListbox(S.ebayForm.format, /buy it now/i, "FixedPrice") },
     { key: "price", label: `Price: $${L.price}`, run: fillPrice },
     { key: "offers", label: "Offers: off (fixed price)", run: offersOff, optional: true },
     { key: "localPickup", label: "Delivery: local pickup only", run: () => pickListbox(S.ebayForm.shippingType, /local pickup only/i, "NOT_SPECIFIED") },
   ].filter((s) => !s.skip);
-  const state = Object.fromEntries(STEPS.map((s) => [s.key, (job.completed || []).includes(s.key) ? "ok" : "todo"]));
+  const draftId = new URLSearchParams(location.search).get("draftId") || location.pathname;
+  const doneKey = (k) => `${draftId}:${k}`;
+  const state = Object.fromEntries(STEPS.map((s) => [s.key, (job.completed || []).includes(doneKey(s.key)) ? "ok" : "todo"]));
   const notes = {};
 
   function draw(extra = {}) {
@@ -96,7 +99,7 @@
       if (res.ok) {
         state[s.key] = "ok";
         if (res.note) notes[s.key] = res.note;
-        await send({ type: "markDone", jobId: job.jobId, step: s.key });
+        await send({ type: "markDone", jobId: job.jobId, step: doneKey(s.key) });
         await report({ step: s.key, ok: true, status: "running", message: res.note });
         await F.humanPause();
         continue;
@@ -205,12 +208,21 @@
   }
 
   async function fillPrice() {
-    // The price field is rebuilt after switching to Buy It Now.
-    const el = await F.waitFor(() => F.find(S.ebayForm.price), 5000);
-    if (!el) return { ok: false, message: "price field not found" };
-    F.setValue(el, String(L.price));
-    await F.sleep(300);
-    return Number(String(el.value).replace(/[^0-9.]/g, "")) === Number(L.price) ? { ok: true } : { ok: false, el, message: "price didn't stick" };
+    // eBay redraws the pricing section for a few seconds after switching to Buy It Now
+    // and may autofill a suggested price, so set it, wait, and read it back from the page.
+    const amount = (el) => Number(String(el?.value ?? "").replace(/[^0-9.]/g, ""));
+    let el = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await F.settle(1000, 8000);
+      el = await F.waitFor(() => F.find(S.ebayForm.price), 8000);
+      if (!el) continue;
+      F.setValue(el, String(L.price));
+      await F.sleep(1500);
+      await F.settle(800, 5000);
+      el = F.find(S.ebayForm.price);
+      if (amount(el) === Number(L.price)) return { ok: true };
+    }
+    return { ok: false, el, message: el ? `eBay shows $${amount(el)}, not $${L.price}` : "price field not found" };
   }
 
   function checkCondition() {
@@ -246,6 +258,47 @@
     return norm(now).includes(norm(value)) ? { ok: true } : { ok: false, el: btn, message: `${name} shows "${now}"` };
   }
 
+  /**
+   * Required item specifics beyond brand and model (Type, Size, ...): take eBay's own
+   * suggestions ("Apply all"), then our attributes where names match, then stop on
+   * any required one that's still empty.
+   */
+  async function fillOtherSpecifics() {
+    const applied = [];
+    const apply = F.findButton(S.ebayForm.specificsApplyAll);
+    if (apply) {
+      apply.scrollIntoView({ block: "center" });
+      F.safeClick(apply);
+      await F.sleep(1500);
+      await F.settle(800, 6000);
+      applied.push("eBay's suggestions");
+    }
+    const ours = Object.entries(L.fields || {}).filter(([k, v]) => v && !["format", "delivery", "Brand", "Model"].includes(k));
+    for (const [k, v] of ours) {
+      const name = [...document.querySelectorAll("button[name^='attributes.']")].map((b) => b.name.slice(11)).find((n) => n.toLowerCase() === k.toLowerCase());
+      if (!name || specificValue(name)) continue;
+      const r = await fillSpecific(name, String(v));
+      if (r.ok) applied.push(name);
+    }
+    const missing = requiredSpecifics().filter((n) => !specificValue(n));
+    if (missing.length) {
+      return { ok: false, el: document.querySelector(S.ebayForm.specificButton(missing[0])), message: `eBay requires ${missing.join(", ")}` };
+    }
+    return { ok: true, note: applied.length ? `filled: ${applied.join(", ")}` : undefined };
+  }
+
+  function specificValue(name) {
+    const t = F.text(document.querySelector(S.ebayForm.specificButton(name)));
+    return t && t !== name ? t : "";
+  }
+
+  function requiredSpecifics() {
+    const label = [...document.querySelectorAll("span, h3, h4, div")].find((e) => e.children.length === 0 && S.ebayForm.requiredLabel.test(F.text(e)));
+    const section = label?.closest(S.ebayForm.specificsSection);
+    if (!section) return [];
+    return [...section.querySelectorAll("button[name^='attributes.']")].map((b) => b.name.slice(11));
+  }
+
   async function fillDescription() {
     const frame = document.querySelector(S.ebayForm.descriptionFrame);
     const doc = frame?.contentDocument;
@@ -256,7 +309,8 @@
 
   /** eBay's styled dropdowns: a button over a hidden <select>. */
   async function pickListbox(selectCss, optionText, value) {
-    const sel = document.querySelector(selectCss);
+    await F.settle(800, 8000);
+    const sel = await F.waitFor(() => document.querySelector(selectCss), 8000);
     if (!sel) return { ok: false, message: "field not found" };
     if (sel.value === value) return { ok: true };
     const wrap = sel.parentElement;
@@ -268,17 +322,21 @@
     const opt = [...wrap.querySelectorAll("[role='option']")].find((o) => optionText.test(F.text(o)));
     if (!opt) return { ok: false, el: btn, message: "option not offered" };
     F.safeClick(opt);
-    await F.sleep(1500);
-    const again = document.querySelector(selectCss);
-    return again?.value === value ? { ok: true } : { ok: false, el: btn, message: "choice didn't stick" };
+    // Changing format or delivery redraws that part of the form; wait for it to come back.
+    await F.sleep(800);
+    await F.settle(1000, 10000);
+    const again = await F.waitFor(() => document.querySelector(selectCss), 8000);
+    return again?.value === value ? { ok: true } : { ok: false, el: again?.parentElement?.querySelector("button") || btn, message: "choice didn't stick" };
   }
 
   async function offersOff() {
-    const box = document.querySelector(S.ebayForm.bestOffer);
+    await F.settle(800, 8000);
+    const box = await F.waitFor(() => document.querySelector(S.ebayForm.bestOffer), 6000);
     if (!box) return { ok: true, note: "no offers option" };
     if (box.checked) F.safeClick(box);
-    await F.sleep(300);
-    return box.checked ? { ok: false, el: box, message: "couldn't turn offers off" } : { ok: true };
+    await F.sleep(800);
+    const again = document.querySelector(S.ebayForm.bestOffer);
+    return again?.checked ? { ok: false, el: again, message: "couldn't turn offers off" } : { ok: true };
   }
 
   async function fillPhotos() {
@@ -287,9 +345,14 @@
     const res = await send({ type: "getPhotos" });
     if (!res?.ok) return { ok: false, el: input, message: res?.error || "couldn't load photos from the app" };
     const files = res.photos.map(F.base64ToFile);
-    if (!F.setFiles(input, input.multiple ? files : files.slice(0, 1))) return { ok: false, el: input, message: "upload field rejected the files" };
-    await F.sleep(2000 + 1000 * files.length); // eBay uploads in the background
-    return { ok: true };
+    // eBay empties the file input once it has taken the files, so count photos on the page instead.
+    const counter = () => { const m = document.body.innerText.match(/(\d+)\s*\/\s*2[45]\b/); return m ? Number(m[1]) : null; };
+    const before = counter();
+    F.setFiles(input, input.multiple ? files : files.slice(0, 1));
+    const after = await F.waitFor(() => { const n = counter(); return n !== null && before !== null && n > before ? n : null; }, 8000 + 2000 * files.length);
+    if (before !== null && !after) return { ok: false, el: input, message: "eBay didn't take the photos" };
+    await F.settle(1000, 15000); // uploads finish in the background
+    return { ok: true, note: after ? `${after - before} added` : undefined };
   }
 
   function findLiveListingUrl() {

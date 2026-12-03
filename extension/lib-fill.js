@@ -44,6 +44,24 @@ globalThis.ResaleFill = (() => {
     return null;
   }
 
+  /** Resolves once the page has stopped changing for `quiet` ms (or after `max` ms). */
+  function settle(quiet = 1000, max = 10000) {
+    return new Promise((resolve) => {
+      let timer;
+      const done = () => { obs.disconnect(); clearTimeout(timer); clearTimeout(cap); resolve(); };
+      // Our own panel redraws don't count.
+      const ours = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest?.("#resale-tool-panel");
+      const obs = new MutationObserver((recs) => {
+        if (recs.every((r) => ours(r.target))) return;
+        clearTimeout(timer);
+        timer = setTimeout(done, quiet);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
+      timer = setTimeout(done, quiet);
+      const cap = setTimeout(done, max);
+    });
+  }
+
   /** A visible button by CSS candidates whose text matches spec.text (if given). */
   function findButton(spec, root = document) {
     for (const css of spec.css || []) {
@@ -152,5 +170,5 @@ globalThis.ResaleFill = (() => {
     return new File([bytes], p.name, { type: p.type });
   }
 
-  return { find, findButton, waitFor, typeRichText, setValue, setRichText, choose, setFiles, safeClick, isPostControl, highlight, humanPause, sleep, base64ToFile, text, visible };
+  return { find, findButton, waitFor, settle, typeRichText, setValue, setRichText, choose, setFiles, safeClick, isPostControl, highlight, humanPause, sleep, base64ToFile, text, visible };
 })();

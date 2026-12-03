@@ -34,6 +34,11 @@ globalThis.RESALE_SELECTORS = {
     specificSearch: (name) => `input[name="search-box-attributes${name.replace(/\s+/g, "")}"]`,
     specificOption: "[role='menuitemradio'], [role='menuitemcheckbox']",
     specificCustom: "button.se-filter-menu-button__add-custom-value",
+    // "Suggested item specifics ... Apply all" (eBay's own suggestions from the photos and title).
+    specificsApplyAll: { css: ["button.fake-link"], text: /^apply all$/i },
+    // The "Required" group of item specifics.
+    specificsSection: ".summary__attributes--section-container",
+    requiredLabel: /^required$/i,
     conditionValue: { css: ["button[name='condition']", "#summary-condition-field-value"], labels: [] },
     descriptionFrame: "iframe#se-rte-frame__summary, iframe[title='Description']",
     descriptionEditor: ".se-rte-editor__rich, [contenteditable='true']",

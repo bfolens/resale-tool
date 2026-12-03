@@ -201,6 +201,12 @@ const handlers = {
     return {};
   },
 
+  /** After a code update: reloads this unpacked extension from disk (asked by the app page). */
+  async reloadSelf() {
+    setTimeout(() => chrome.runtime.reload(), 200);
+    return { version: chrome.runtime.getManifest().version };
+  },
+
   async ping() {
     await appFetch("/api/ext/ping");
     return {};
@@ -213,7 +219,7 @@ async function report(jobId, body) {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const h = handlers[msg?.type];
-  if (msg?.type === "pair" && !/^http:\/\/(localhost|127\.0\.0\.1):3000\//.test(sender.url || "")) return false;
+  if ((msg?.type === "pair" || msg?.type === "reloadSelf") && !/^http:\/\/(localhost|127\.0\.0\.1):3000\//.test(sender.url || "")) return false;
   if (!h) return false;
   h(msg, sender)
     .then((r) => reply({ ok: true, ...r }))

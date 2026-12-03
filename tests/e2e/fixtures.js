@@ -72,11 +72,21 @@ function renderPricing() {
 }
 </script></head><body onload="renderPricing()">
 <h1>Complete your listing</h1>
-<section><h2>Photos & video</h2><input type="file" accept="image/*,image/heic,video/mp4" multiple id="photos" style="display:none"></section>
+<section><h2>Photos & video</h2><div id="cnt">0/25</div>
+  <input type="file" accept="image/*,image/heic,video/mp4" multiple id="photos" style="display:none"
+    onchange="const n=this.files.length; window.__uploaded=(window.__uploaded||0)+n; setTimeout(()=>{document.getElementById('cnt').textContent=window.__uploaded+'/25'; this.value='';}, 300)"></section>
 <section><label for="t">Item title</label><input id="t" name="title" type="text" value="Sony WH-1000XM4 headphones"></section>
 <section><h2>Item specifics</h2>
-  ${specific("Brand", "", ["Sony", "Bose", "Sennheiser"])}
-  ${specific("Model", "", [])}
+  <div>Suggested item specifics<div>Type: Over-Ear</div>
+    <button type="button" class="fake-link" onclick="document.querySelector('button[name=&quot;attributes.Type&quot;]').textContent='Over-Ear'">Apply all</button></div>
+  <div class="summary__attributes--section-container"><span class="textual-display">Required</span>
+    ${specific("Brand", "", ["Sony", "Bose", "Sennheiser"])}
+    ${specific("Type", "", ["Over-Ear", "In-Ear"])}
+    ${specific("Model", "", [])}
+  </div>
+  <div class="summary__attributes--section-container"><span class="textual-display">Additional (optional)</span>
+    ${specific("Color", "", ["Black", "Silver"])}
+  </div>
 </section>
 <section><h2>Condition</h2><button type="button" name="condition" id="summary-condition-field-value" class="smry--value fake-link">Used</button></section>
 <section><h2>Description</h2>

@@ -60,7 +60,10 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   assert(formUrl.searchParams.get("cond") === "3000", "searched, skipped the catalog match and chose Used");
 
   // Step 2 also starts on its own; the stand-in form has no price field after Buy It Now.
-  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 40000 });
+  await ebayTab.waitForSelector("#resale-tool-panel >> text=I did it, continue", { timeout: 60000 }).catch(async (e) => {
+    console.log("panel:", await ebayTab.textContent("#resale-tool-panel").catch(() => "(none)"));
+    throw e;
+  });
   const panel1 = await ebayTab.textContent("#resale-tool-panel");
   assert(/Stopped at "Price/.test(panel1), "stops at the missing price field and says which step");
   await ebayTab.screenshot({ path: `${out}/e2e-stopped.png` });
@@ -73,22 +76,26 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
     title: document.getElementById("t").value,
     brand: document.querySelector('button[name="attributes.Brand"]').textContent.trim(),
     model: document.querySelector('button[name="attributes.Model"]').textContent.trim(),
+    type: document.querySelector('button[name="attributes.Type"]').textContent.trim(),
+    color: document.querySelector('button[name="attributes.Color"]').textContent.trim(),
     desc: document.getElementById("se-rte-frame__summary").contentDocument.querySelector(".se-rte-editor__rich").innerText,
     fmt: document.querySelector("select[name=format]").value,
     offers: document.querySelector("input[name=bestOfferEnabled]").checked,
     ship: document.querySelector("select[name=domesticShippingType]").value,
-    files: document.getElementById("photos").files.length,
+    files: window.__uploaded || 0,
     submitted: !!window.__submitted,
     listOutline: document.getElementById("listit").style.outline,
   }));
   assert(vals.title === "Sony WH-1000XM4 Wireless Noise Cancelling Headphones, Black", "title filled");
   assert(vals.brand === "Sony", "brand picked from eBay's options");
   assert(vals.model === "WH-1000XM4", "model added as a custom value");
+  assert(vals.type === "Over-Ear", "required Type filled from eBay's suggestions");
+  assert(vals.color === "Black", "Color filled from the item's attributes");
   assert(vals.desc.includes("No holds, no shipping"), "description typed into the editor, with footer");
   assert(vals.fmt === "FixedPrice", "Buy It Now selected");
   assert(!vals.offers, "offers turned off");
   assert(vals.ship === "NOT_SPECIFIED", "delivery set to local pickup only");
-  assert(vals.files === 1, "photo uploaded to the file input");
+  assert(vals.files === 1, "photo uploaded (eBay-style counter went up; input emptied after)");
   assert(!vals.submitted, "List it was NOT clicked");
   assert(vals.listOutline.includes("solid"), "List it button highlighted for the user");
   await ebayTab.screenshot({ path: `${out}/e2e-filled.png` });
