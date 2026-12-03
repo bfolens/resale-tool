@@ -20,6 +20,12 @@ export interface PlatformAdapter {
   validate(listing: PlatformListing): ValidationIssue[];
   /** URL of a search the user opens in their own browser to collect comps (F4.1). */
   compsSearchUrl(item: Item): string | null;
+  /** Where a posting job starts in the user's browser (F7.2). */
+  postStartUrl: string;
+  /** Platform's own page for creating a listing by hand (Copy and open, F7.8). */
+  manualCreateUrl: string;
+  /** Listing id from a listing URL the extension captured or the user pasted (F7.4). */
+  parseListingUrl(url: string): { url: string; id: string } | null;
 }
 
 /** Cuts at a word boundary so titles never end mid-word. */

@@ -1,20 +1,115 @@
-// Relays comps from content scripts to the app (pages on https can't call
-// http://localhost directly). Holds no marketplace data or credentials.
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg?.type !== "sendComps") return false;
-  (async () => {
-    const { appUrl = "http://localhost:3000", token = "" } = await chrome.storage.local.get(["appUrl", "token"]);
-    try {
-      const r = await fetch(`${appUrl.replace(/\/$/, "")}/api/ext/comps`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Extension-Token": token },
-        body: JSON.stringify(msg.payload),
-      });
-      const body = await r.json().catch(() => ({}));
-      reply(r.ok ? { ok: true, saved: body.saved } : { ok: false, error: body.error || `HTTP ${r.status}` });
-    } catch (e) {
-      reply({ ok: false, error: `App not reachable at ${appUrl}. Is it running?` });
+// Service worker. Talks to the app (pages on https can't call http://localhost),
+// keeps the one active posting job, and opens the marketplace tab.
+// Holds no marketplace passwords or cookies.
+
+async function config() {
+  const { appUrl = "http://localhost:3000", token = "" } = await chrome.storage.local.get(["appUrl", "token"]);
+  return { appUrl: appUrl.replace(/\/$/, ""), token };
+}
+
+async function appFetch(path, init = {}) {
+  const { appUrl, token } = await config();
+  let r;
+  try {
+    r = await fetch(`${appUrl}${path}`, { ...init, headers: { "Content-Type": "application/json", "X-Extension-Token": token, ...(init.headers || {}) } });
+  } catch {
+    throw new Error(`App not reachable at ${appUrl}. Is it running?`);
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    throw new Error(body.error || `HTTP ${r.status}`);
+  }
+  return r;
+}
+
+async function getActive() {
+  const { activeJob = null } = await chrome.storage.session.get("activeJob");
+  return activeJob;
+}
+
+async function setActive(job) {
+  if (job) await chrome.storage.session.set({ activeJob: job });
+  else await chrome.storage.session.remove("activeJob");
+}
+
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+const handlers = {
+  async sendComps(msg) {
+    const r = await appFetch("/api/ext/comps", { method: "POST", body: JSON.stringify(msg.payload) });
+    return { saved: (await r.json()).saved };
+  },
+
+  async startJob(msg) {
+    const { appUrl } = await config();
+    if (msg.appUrl && msg.appUrl.replace(/\/$/, "") !== appUrl) {
+      throw new Error(`The extension is set to ${appUrl} but the app is at ${msg.appUrl}. Fix it in the extension options.`);
     }
-  })();
+    const payload = await (await appFetch(`/api/ext/jobs/${encodeURIComponent(msg.jobId)}`)).json();
+    await setActive({ jobId: payload.jobId, payload, status: "running", completed: [] });
+    await report(payload.jobId, { step: "opened", ok: true, status: "running", message: "Opened the marketplace in the browser" });
+    await chrome.tabs.create({ url: payload.startUrl, active: true });
+    return {};
+  },
+
+  async getActive() {
+    return { job: await getActive() };
+  },
+
+  async markDone(msg) {
+    const job = await getActive();
+    if (job && job.jobId === msg.jobId) await setActive({ ...job, completed: Array.from(new Set([...(job.completed || []), msg.step])) });
+    return {};
+  },
+
+  async report(msg) {
+    const job = await getActive();
+    if (!job || job.jobId !== msg.jobId) throw new Error("No active job");
+    await report(msg.jobId, msg.report);
+    const status = msg.report.status || job.status;
+    if (["posted", "failed", "cancelled"].includes(status) && status !== "failed") await setActive(null);
+    else await setActive({ ...job, status });
+    return {};
+  },
+
+  async cancel() {
+    const job = await getActive();
+    if (job) await report(job.jobId, { step: "cancelled", ok: false, status: "failed", message: "Stopped from the extension panel" }).catch(() => {});
+    await setActive(null);
+    return {};
+  },
+
+  async getPhotos() {
+    const job = await getActive();
+    if (!job) throw new Error("No active job");
+    const out = [];
+    for (const p of job.payload.photos) {
+      const r = await appFetch(new URL(p.url).pathname);
+      out.push({ name: p.name, type: "image/jpeg", data: toBase64(await r.arrayBuffer()) });
+    }
+    return { photos: out };
+  },
+
+  async ping() {
+    await appFetch("/api/ext/ping");
+    return {};
+  },
+};
+
+async function report(jobId, body) {
+  await appFetch(`/api/ext/jobs/${encodeURIComponent(jobId)}`, { method: "POST", body: JSON.stringify(body) });
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  const h = handlers[msg?.type];
+  if (!h) return false;
+  h(msg)
+    .then((r) => reply({ ok: true, ...r }))
+    .catch((e) => reply({ ok: false, error: e.message || String(e) }));
   return true; // async reply
 });

@@ -84,6 +84,12 @@ const MIGRATIONS: string[] = [
   CREATE INDEX comps_item ON comps(item_id);
   CREATE INDEX audit_item ON audit_log(item_id, at);
   `,
+  // M2: post job lifecycle and per-step log.
+  `
+  ALTER TABLE post_jobs ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+  ALTER TABLE post_jobs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
+  CREATE INDEX post_jobs_item ON post_jobs(item_id, started_at);
+  `,
 ];
 
 let db: Database.Database | null = null;

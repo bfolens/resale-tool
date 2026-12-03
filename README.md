@@ -2,7 +2,7 @@
 
 Personal tool that turns a few photos of an item into a reviewed listing: identify the item, find what you paid for it in Gmail, price it from recent eBay sold listings, draft the listing, and approve it. Nothing is ever posted without your approval and your own click on the marketplace's Post button.
 
-This is **milestone 1** of the FSD: item to draft, no posting. Posting through the browser extension (M2), Facebook Marketplace and Craigslist (M3), and inventory/sold tracking (M4) come next.
+Built so far: **milestone 1** (item to draft) and **milestone 2** (eBay assisted posting). Facebook Marketplace and Craigslist (M3) and inventory/sold tracking (M4) come next.
 
 ## What works in M1
 
@@ -14,6 +14,20 @@ This is **milestone 1** of the FSD: item to draft, no posting. Posting through t
 | Price | "Open eBay sold listings" opens the search in your browser; the extension's **Send comps** button sends the results back. Outliers are dropped, a price and range are suggested by your preference (fast, balanced, maximize), with % of what you paid. Comps can also be added by hand. |
 | Draft | Claude writes a title and description from confirmed facts only. Numbers in the text that are not in the facts are flagged on review. |
 | Review | Master draft plus the eBay version (80-char title, item specifics, condition mapping, pickup location), validation errors and warnings, per-platform overrides, Approve. Approval is logged; any edit afterwards sends the item back to review. |
+
+## Posting to eBay (M2)
+
+On an approved item, the **Post** step has **Post to eBay**. The app creates a post job and hands it to the extension, which opens eBay in a new tab with a small panel at the bottom right:
+
+1. **Find the product**: the panel fills eBay's search box with brand and model. You pick the match and condition; eBay opens its listing form.
+2. **Fill the form**: press *Fill the form*. One step at a time, at a human pace, it uploads the photos and fills title, condition, brand, model, description, Buy It Now, price and local pickup.
+3. If a field can't be filled, it **stops**, outlines the field in red, and says which step failed (also recorded in the app). Fill it yourself and press *I did it, continue*.
+4. When done, it outlines eBay's **List it** button in green. **You click it.** The extension refuses to click any post/submit control.
+5. When eBay shows the live listing, the extension sends the link back and the item becomes **Listed**. If it misses it, paste the link in the app.
+
+If eBay asks you to sign in, sign in normally; the job picks up after. **Copy and open** in the app (copy title, description, price, download photos, open eBay's sell page) works with no extension at all. Every job and step is in the item's history.
+
+Selectors for eBay's listing form live in `extension/selectors.js` (`ebayForm`). The flow is tested end to end against a stand-in form (`tests/e2e`), not yet against eBay's real signed-in form, so the first real run may stop on a step or two; each stop names the field to fix.
 
 ## Setup
 
@@ -36,11 +50,11 @@ Then in **Settings**, set your pickup area (neighborhood, never your street addr
 
 ### Chrome extension
 
-1. Open `chrome://extensions`, turn on Developer mode, **Load unpacked**, pick the `extension/` folder.
-2. Click the extension icon, set the app address (`http://localhost:3000`) and paste the same `EXTENSION_TOKEN`.
+1. Open `chrome://extensions`, turn on Developer mode, **Load unpacked**, pick the `extension/` folder. (After pulling a new version, press the reload icon on the extension.)
+2. Click the extension icon, set the app address (`http://localhost:3000`), paste the same `EXTENSION_TOKEN`, and press **Test connection**.
 3. On an item's Price step, click **Open eBay sold listings**. eBay only shows sold results when you are signed in. A small panel appears bottom-right; click **Send comps**.
 
-The extension only reads search results on pages you open from the app (it ignores any eBay page without the app's `#resale-item=` tag) and never clicks anything on eBay. Selectors live in `extension/selectors.js` so a layout change is a one-file fix; they were checked against live eBay search results on 2026-12-03.
+For comps, the extension only reads search results on pages you open from the app (it ignores any eBay page without the app's `#resale-item=` tag) and never clicks anything on eBay. Selectors live in `extension/selectors.js` so a layout change is a one-file fix; they were checked against live eBay search results on 2026-12-03.
 
 ## Layout
 
@@ -49,7 +63,7 @@ src/core/      platform-neutral logic (types, pricing, matching, adapters, statu
 src/server/    SQLite repository, photo processing, Claude calls, Gmail, workflow service
 app/api/       HTTP API used by the web UI (and later the phone app and extension)
 app/           web screens: items, item workflow, settings
-extension/     Chrome MV3 extension (comps reader now, form filling in M2)
+extension/     Chrome MV3 extension: comps reader, eBay form filler (lib-fill.js, content-ebay-post.js), selectors.js
 tests/         vitest: core rules + server workflow with the model mocked
 ```
 
@@ -65,6 +79,7 @@ Adding a marketplace = one adapter in `src/core/adapters/` (map, validate, comps
 ## Tests
 
 ```bash
-npm test          # 26 tests
+npm test          # unit and workflow tests
 npm run typecheck
+npm run e2e       # real extension in Chromium against stand-in eBay pages (see tests/e2e/run.js)
 ```

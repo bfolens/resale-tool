@@ -51,7 +51,7 @@ export default function ItemPage() {
 
   if (!v) return <p className="muted">{error || "Loading…"}</p>;
   const { item } = v;
-  const props = { v, act, busy, id, setNote };
+  const props = { v, act, busy, id, setNote, reload: load };
 
   return (
     <>
@@ -79,6 +79,7 @@ export default function ItemPage() {
       <PriceStep {...props} />
       <DraftStep {...props} />
       <ReviewStep {...props} />
+      <PostStep {...props} />
       <History v={v} />
       <p><Link href="/">← All items</Link></p>
     </>
@@ -91,6 +92,7 @@ type StepProps = {
   busy: string;
   id: string;
   setNote: (s: string) => void;
+  reload: () => Promise<unknown>;
 };
 
 function Head({ n, title, done, children }: { n: number; title: string; done: boolean; children?: React.ReactNode }) {
@@ -461,7 +463,7 @@ function DraftStep({ v, act, busy, id }: StepProps) {
 function ReviewStep({ v, act, busy, id }: StepProps) {
   const listings: any[] = v.listings;
   const [chosen, setChosen] = useState<string[]>(["ebay"]);
-  const approved = v.item.status === "approved";
+  const approved = v.item.status === "approved" || v.item.status === "listed";
   if (!v.item.master) {
     return (
       <section className="section">
@@ -501,7 +503,7 @@ function ReviewStep({ v, act, busy, id }: StepProps) {
         </button>
         <span className="small muted">
           {approved
-            ? "Posting with the browser extension arrives in milestone 2. Any edit sends the item back to review."
+            ? "Post it from the next step. Any edit sends the item back to review."
             : "Nothing is sent to any marketplace. Approval is logged."}
         </span>
       </div>
@@ -550,6 +552,125 @@ function PlatformCard({ l, act, busy, id }: { l: any; act: StepProps["act"]; bus
         </ul>
       )}
     </div>
+  );
+}
+
+// ---------- 7. Post ----------
+
+const JOB_LABEL: Record<string, string> = {
+  pending: "Starting…",
+  running: "Filling the form in your browser",
+  filled: "Form filled. Waiting for you to click List it on eBay",
+  failed: "Stopped",
+  posted: "Posted",
+  cancelled: "Cancelled",
+};
+
+function PostStep({ v, act, busy, id, setNote, reload }: StepProps) {
+  const [hasExt, setHasExt] = useState(false);
+  const [pasted, setPasted] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState("");
+  const approvedSet: string[] = v.item.approvedPlatforms ?? [];
+  const listings: any[] = (v.listings ?? []).filter((l: any) => l.approvedAt || l.listingUrl);
+  const jobs: any[] = v.postJobs ?? [];
+  const openJob = jobs.find((j) => ["pending", "running", "filled"].includes(j.status));
+
+  useEffect(() => {
+    setHasExt(!!document.documentElement.dataset.resaleExtension);
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== window || e.data?.source !== "resale-ext") return;
+      if (e.data.type === "jobError") setNote(`The extension couldn't start: ${e.data.error}`);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [setNote]);
+
+  // While a job runs in another tab, keep this page current.
+  useEffect(() => {
+    if (!openJob) return;
+    const t = setInterval(() => reload(), 5000);
+    return () => clearInterval(t);
+  }, [openJob?.id, openJob?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (listings.length === 0) {
+    return (
+      <section className="section">
+        <Head n={7} title="Post" done={false} />
+        <p className="muted small">Approve the listing first.</p>
+      </section>
+    );
+  }
+
+  const copy = async (label: string, value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopied(label);
+    setTimeout(() => setCopied(""), 1500);
+  };
+
+  return (
+    <section className="section">
+      <Head n={7} title="Post" done={listings.every((l) => l.listingUrl)} />
+      {listings.map((l) => {
+        const job = jobs.find((j) => j.platform === l.platform);
+        const canPost = approvedSet.includes(l.platform) && !l.listingUrl;
+        return (
+          <div key={l.platform} className="cand">
+            <h3>{l.name}</h3>
+            {l.listingUrl ? (
+              <p>Live: <a href={l.listingUrl} target="_blank" rel="noreferrer">{l.listingUrl}</a></p>
+            ) : (
+              <>
+                <div className="row">
+                  <button
+                    className="primary"
+                    disabled={!!busy || !canPost || !hasExt}
+                    onClick={() =>
+                      act("post", () => api(`/api/items/${id}/post`, { method: "POST", json: { platform: l.platform } }), (r) => {
+                        window.postMessage({ source: "resale-app", type: "startJob", jobId: r.job.id }, window.location.origin);
+                        setNote(`Opening ${l.name} in a new tab. Follow the panel at the bottom right of that page.`);
+                      })
+                    }
+                  >
+                    {job && ["pending", "running", "filled"].includes(job.status) ? "Start again" : `Post to ${l.name}`}
+                  </button>
+                  {!hasExt && <span className="small warn">Install the Resale tool helper extension (see README) to fill the form for you.</span>}
+                </div>
+                {job && (
+                  <p className="small">
+                    <span className={job.status === "failed" ? "error" : ""}>{JOB_LABEL[job.status]}</span>
+                    {job.error && job.status !== "posted" && <span className="muted"> · last problem: {job.error}</span>}
+                    {["pending", "running", "filled"].includes(job.status) && (
+                      <> · <button className="small" onClick={() => act("cancel", async () => { await api(`/api/jobs/${job.id}`, { method: "DELETE" }); return api(`/api/items/${id}`); })}>Cancel</button></>
+                    )}
+                  </p>
+                )}
+                <details style={{ marginTop: 6 }}>
+                  <summary className="small">Copy and open (if the automatic fill breaks)</summary>
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <button className="small" onClick={() => copy("title", l.listing.title)}>Copy title</button>
+                    <button className="small" onClick={() => copy("description", l.listing.description)}>Copy description</button>
+                    <button className="small" onClick={() => copy("price", String(l.listing.price))}>Copy price</button>
+                    <a className="btn small" href={l.manualCreateUrl} target="_blank" rel="noreferrer">Open {l.name}</a>
+                    {copied && <span className="small ok">Copied {copied}</span>}
+                  </div>
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    Photos: {l.listing.photoIds.map((pid: string, i: number) => (
+                      <a key={pid} href={`/api/photos/${pid}`} download={`photo-${i + 1}.jpg`} style={{ marginRight: 6 }}>{i + 1}</a>
+                    ))}
+                    · Condition {l.listing.condition} · Local pickup only · {l.listing.location}
+                  </div>
+                </details>
+                <div className="row" style={{ marginTop: 8 }}>
+                  <input type="text" style={{ flex: 1 }} placeholder={`Paste the live ${l.name} link if the app didn't catch it`} value={pasted[l.platform] ?? ""} onChange={(e) => setPasted({ ...pasted, [l.platform]: e.target.value })} />
+                  <button className="small" disabled={!pasted[l.platform] || !!busy} onClick={() => act("live", () => api(`/api/items/${id}/listings/${l.platform}/live`, { method: "PUT", json: { url: pasted[l.platform] } }))}>Save link</button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <p className="small muted">The extension fills the form and stops. You always click the platform&apos;s own Post button.</p>
+    </section>
   );
 }
 

@@ -140,6 +140,29 @@ export interface PlatformListing {
   location: string;
 }
 
+export const POST_JOB_STATUSES = ["pending", "running", "filled", "failed", "posted", "cancelled"] as const;
+export type PostJobStatus = (typeof POST_JOB_STATUSES)[number];
+
+export interface PostJobStep {
+  step: string;
+  ok: boolean;
+  message?: string;
+  at: string;
+}
+
+/** One extension run for one item on one platform (F7.1, audit trail). */
+export interface PostJob {
+  id: string;
+  itemId: string;
+  platform: PlatformId;
+  status: PostJobStatus;
+  stepReached: string | null;
+  error: string | null;
+  steps: PostJobStep[];
+  startedAt: string;
+  finishedAt: string | null;
+}
+
 export interface ValidationIssue {
   level: "error" | "warning";
   field: string;

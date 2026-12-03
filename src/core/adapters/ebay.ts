@@ -65,6 +65,20 @@ export const ebay: PlatformAdapter = {
     return out;
   },
 
+  postStartUrl: "https://www.ebay.com/sl/prelist/suggest",
+  manualCreateUrl: "https://www.ebay.com/sl/prelist/suggest",
+
+  parseListingUrl(raw: string) {
+    try {
+      const u = new URL(raw.trim());
+      if (!/(^|\.)ebay\.com$/.test(u.hostname)) return null;
+      const m = u.pathname.match(/\/itm\/(?:[^/]+\/)?(\d{9,15})/) ?? (u.searchParams.get("item") ?? "").match(/^(\d{9,15})$/);
+      return m ? { id: m[1], url: `https://www.ebay.com/itm/${m[1]}` } : null;
+    } catch {
+      return null;
+    }
+  },
+
   compsSearchUrl(item: Item): string | null {
     const q = [item.brand, item.model].filter(Boolean).join(" ").trim();
     if (!q) return null;

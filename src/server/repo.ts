@@ -10,6 +10,7 @@ import {
   type Photo,
   type PlatformId,
   type PlatformListing,
+  type PostJob,
   type Purchase,
   type PurchaseCandidate,
   type Settings,
@@ -272,13 +273,30 @@ export function deleteComp(itemId: string, compId: string) {
 
 export type ListingOverrides = Partial<Pick<PlatformListing, "title" | "description" | "price" | "category">>;
 
-export function getListingRows(itemId: string): { platform: PlatformId; overrides: ListingOverrides; status: string; approvedAt: string | null }[] {
+export interface ListingRow {
+  platform: PlatformId;
+  overrides: ListingOverrides;
+  status: string;
+  approvedAt: string | null;
+  listingUrl: string | null;
+  platformListingId: string | null;
+}
+
+export function getListingRows(itemId: string): ListingRow[] {
   return (getDb().prepare(`SELECT * FROM listings WHERE item_id = ?`).all(itemId) as any[]).map((r) => ({
     platform: r.platform,
     overrides: json(r.overrides, {}),
     status: r.status,
     approvedAt: r.approved_at,
+    listingUrl: r.listing_url,
+    platformListingId: r.platform_listing_id,
   }));
+}
+
+export function markListingLive(itemId: string, platform: PlatformId, url: string, listingId: string) {
+  getDb()
+    .prepare(`UPDATE listings SET status = 'listed', listing_url = ?, platform_listing_id = ? WHERE item_id = ? AND platform = ?`)
+    .run(url, listingId, itemId, platform);
 }
 
 export function setListingOverrides(itemId: string, platform: PlatformId, overrides: ListingOverrides) {
@@ -305,6 +323,48 @@ export function markListingsApproved(itemId: string, platforms: PlatformId[], at
 
 export function clearApprovals(itemId: string) {
   getDb().prepare(`UPDATE listings SET status = 'draft', approved_at = NULL WHERE item_id = ? AND status = 'approved'`).run(itemId);
+}
+
+// ---------- post jobs ----------
+
+function toJob(r: any): PostJob {
+  return {
+    id: r.id, itemId: r.item_id, platform: r.platform, status: r.status, stepReached: r.step_reached, error: r.error,
+    steps: json(r.steps, []), startedAt: r.started_at, finishedAt: r.finished_at,
+  };
+}
+
+export function createPostJob(itemId: string, platform: PlatformId): PostJob {
+  const id = nanoid(14);
+  getDb().prepare(`INSERT INTO post_jobs (id, item_id, platform, status, started_at) VALUES (?,?,?,'pending',?)`).run(id, itemId, platform, now());
+  return getPostJob(id)!;
+}
+
+export function getPostJob(id: string): PostJob | null {
+  const r = getDb().prepare(`SELECT * FROM post_jobs WHERE id = ?`).get(id);
+  return r ? toJob(r) : null;
+}
+
+export function listPostJobs(itemId: string): PostJob[] {
+  return (getDb().prepare(`SELECT * FROM post_jobs WHERE item_id = ? ORDER BY started_at DESC LIMIT 20`).all(itemId) as any[]).map(toJob);
+}
+
+/** Jobs not yet finished, across all items: F7.7 allows only one at a time. */
+export function openPostJobs(): PostJob[] {
+  return (getDb().prepare(`SELECT * FROM post_jobs WHERE status IN ('pending','running','filled')`).all() as any[]).map(toJob);
+}
+
+export function updatePostJob(id: string, patch: Partial<Pick<PostJob, "status" | "stepReached" | "error" | "steps" | "finishedAt">>) {
+  const cols: Record<string, string> = { status: "status", stepReached: "step_reached", error: "error", steps: "steps", finishedAt: "finished_at" };
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in cols) || v === undefined) continue;
+    sets.push(`${cols[k]} = ?`);
+    vals.push(k === "steps" ? JSON.stringify(v) : v);
+  }
+  if (sets.length) getDb().prepare(`UPDATE post_jobs SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+  return getPostJob(id)!;
 }
 
 // ---------- audit ----------

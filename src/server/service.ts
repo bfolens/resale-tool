@@ -33,6 +33,7 @@ export function itemView(id: string) {
     listings: platformListings(item),
     blockers: approvalBlockers(item, repo.photoCount(id)),
     audit: repo.auditFor(id),
+    postJobs: repo.listPostJobs(id),
     settings,
   };
 }
@@ -158,7 +159,18 @@ export function editMaster(id: string, patch: Partial<MasterListing>) {
 }
 
 /** F5.3 + F6.1: each platform version, with overrides and validation. */
-export function platformListings(item: Item): { platform: PlatformId; name: string; listing: PlatformListing; issues: ValidationIssue[]; approvedAt: string | null; overrides: repo.ListingOverrides }[] {
+export interface PlatformListingView {
+  platform: PlatformId;
+  name: string;
+  listing: PlatformListing;
+  issues: ValidationIssue[];
+  approvedAt: string | null;
+  overrides: repo.ListingOverrides;
+  listingUrl: string | null;
+  manualCreateUrl: string;
+}
+
+export function platformListings(item: Item): PlatformListingView[] {
   if (!item.master) return [];
   const settings = repo.getSettings();
   const rows = repo.getListingRows(item.id);
@@ -174,7 +186,10 @@ export function platformListings(item: Item): { platform: PlatformId; name: stri
       if (nums.length)
         issues.push({ level: "warning", field: "description", message: `Generated text has numbers not in the item facts: ${nums.join(", ")}. Check them.` });
     }
-    return { platform: a.id, name: a.name, listing, issues, approvedAt: row?.approvedAt ?? null, overrides: row?.overrides ?? {} };
+    return {
+      platform: a.id, name: a.name, listing, issues, approvedAt: row?.approvedAt ?? null, overrides: row?.overrides ?? {},
+      listingUrl: row?.listingUrl ?? null, manualCreateUrl: a.manualCreateUrl,
+    };
   });
 }
 
