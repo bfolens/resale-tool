@@ -69,6 +69,7 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   await ebayTab.screenshot({ path: `${out}/e2e-stopped.png` });
 
   // The user types the price by hand, then continues.
+  await ebayTab.evaluate(() => { document.getElementById("pricing").innerHTML = '<label for="p">Item price</label><input id="p" name="price" value="150.00">'; });
   await ebayTab.click("#resale-tool-panel >> text=I did it, continue");
   await ebayTab.waitForSelector("#resale-tool-panel >> text=click eBay's own List it", { timeout: 20000 });
 

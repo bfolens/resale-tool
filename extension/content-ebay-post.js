@@ -61,9 +61,10 @@
     { key: "specifics", label: "Other item specifics", run: fillOtherSpecifics },
     { key: "description", label: "Description", run: fillDescription },
     { key: "format", label: "Format: Buy It Now", run: () => pickListbox(S.ebayForm.format, /buy it now/i, "FixedPrice") },
-    { key: "price", label: `Price: $${L.price}`, run: fillPrice },
     { key: "offers", label: "Offers: off (fixed price)", run: offersOff, optional: true },
     { key: "localPickup", label: "Delivery: local pickup only", run: () => pickListbox(S.ebayForm.shippingType, /local pickup only/i, "NOT_SPECIFIED") },
+    // Last: eBay may refill its own suggested price when other pricing or delivery settings change.
+    { key: "price", label: `Price: $${L.price}`, run: fillPrice },
   ].filter((s) => !s.skip);
   const draftId = new URLSearchParams(location.search).get("draftId") || location.pathname;
   const doneKey = (k) => `${draftId}:${k}`;
@@ -125,10 +126,39 @@
       });
       return;
     }
+    // Final check: read back what eBay now shows, since its redraws can undo earlier steps.
+    const off = await finalCheck();
+    if (off.length) {
+      await report({ step: "verify", ok: false, status: "running", message: off.join("; ") });
+      draw({
+        body: `Almost done, but eBay changed these after they were filled: ${off.join("; ")}. Fix them, then continue.`,
+        buttons: [{ label: "Check again", primary: true, onClick: () => runFrom(STEPS.length) }, stopButton],
+      });
+      return;
+    }
     await report({ step: "ready", ok: true, status: "filled", message: "Form filled; waiting for you to click List it" });
     const post = F.find(S.ebayForm.postButton);
     if (post) F.highlight(post, "#1a7f37");
     draw({ body: "Done. Check every field and photo (and the item location under Preferences), then click eBay's own List it button, outlined in green. The app saves the link once the listing is live." });
+  }
+
+  async function finalCheck() {
+    const off = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      off.length = 0;
+      await F.settle(1000, 6000);
+      const price = F.find(S.ebayForm.price);
+      if (Number(String(price?.value ?? "").replace(/[^0-9.]/g, "")) !== Number(L.price)) {
+        off.push(`price shows $${price?.value ?? "?"}`);
+        if (attempt === 0) { await fillPrice(); continue; }
+      }
+      if (document.querySelector(S.ebayForm.format)?.value !== "FixedPrice") off.push("format isn't Buy It Now");
+      if (document.querySelector(S.ebayForm.shippingType)?.value !== "NOT_SPECIFIED") off.push("delivery isn't local pickup only");
+      const missing = requiredSpecifics().filter((n) => !specificValue(n));
+      if (missing.length) off.push(`eBay requires ${missing.join(", ")}`);
+      if (!off.length) break;
+    }
+    return off;
   }
 
   // ---------- step 1 ----------
@@ -245,17 +275,18 @@
     const box = await F.waitFor(() => { const b = document.querySelector(S.ebayForm.specificSearch(name)); return b && F.visible(b) ? b : null; }, 3000);
     if (!box) return { ok: false, el: btn, message: `${name} picker didn't open` };
     F.setValue(box, value, { blur: false });
-    await F.sleep(900);
+    // eBay searches its value list as you type; results can take a second or two.
     const scope = box.closest("[class*='filter-menu'], [class*='menu']") || box.parentElement.parentElement.parentElement.parentElement;
-    const options = [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].filter(F.visible);
-    const exact = options.find((o) => norm(F.text(o)) === norm(value));
-    const custom = [...document.querySelectorAll(S.ebayForm.specificCustom)].find(F.visible);
-    const target = exact || custom;
+    const exactOption = () => [...(scope?.querySelectorAll(S.ebayForm.specificOption) || [])].find((o) => F.visible(o) && norm(F.text(o)) === norm(value));
+    const customButton = () => [...document.querySelectorAll(S.ebayForm.specificCustom)].find((c) => F.visible(c) && norm(F.text(c)) === norm(value));
+    const target = (await F.waitFor(exactOption, 4000)) || (await F.waitFor(customButton, 2000));
     if (!target) return { ok: false, el: btn, message: `couldn't choose "${value}"` };
     F.safeClick(target);
-    await F.sleep(700);
-    const now = F.text(document.querySelector(S.ebayForm.specificButton(name)));
-    return norm(now).includes(norm(value)) ? { ok: true } : { ok: false, el: btn, message: `${name} shows "${now}"` };
+    const now = await F.waitFor(() => {
+      const t = F.text(document.querySelector(S.ebayForm.specificButton(name)));
+      return norm(t).includes(norm(value)) ? t : null;
+    }, 4000);
+    return now ? { ok: true } : { ok: false, el: btn, message: `${name} shows "${F.text(document.querySelector(S.ebayForm.specificButton(name)))}"` };
   }
 
   /**
