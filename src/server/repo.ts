@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import {
   DEFAULT_SETTINGS,
   type Comp,
+  type CompKind,
   type Item,
   type ItemStatus,
   type MasterListing,
@@ -44,6 +45,7 @@ function toItem(r: ItemRow): Item {
     showOriginalPrice: !!r.show_original_price,
     master: json<MasterListing | null>(r.master, null),
     searchQueries: json(r.search_queries, []),
+    releaseYear: r.release_year ?? null,
     autopilot: json(r.autopilot, null),
     approvedAt: r.approved_at,
     approvedPlatforms: json(r.approved_platforms, []),
@@ -98,6 +100,7 @@ const ITEM_COLUMNS: Record<string, string> = {
   showOriginalPrice: "show_original_price",
   master: "master",
   searchQueries: "search_queries",
+  releaseYear: "release_year",
   autopilot: "autopilot",
   approvedAt: "approved_at",
   approvedPlatforms: "approved_platforms",
@@ -242,7 +245,7 @@ export function savePurchase(p: Omit<Purchase, "confirmedAt">) {
 function toComp(r: any): Comp {
   return {
     id: r.id, itemId: r.item_id, platform: r.platform, title: r.title, price: r.price, sold: !!r.sold,
-    date: r.date, url: r.url, condition: r.condition, included: !!r.included,
+    date: r.date, url: r.url, condition: r.condition, included: !!r.included, kind: r.kind === "new" ? "new" : "used",
   };
 }
 
@@ -251,35 +254,35 @@ export function listComps(itemId: string): Comp[] {
 }
 
 /** Adds comps from a broader search, skipping ones already saved. Returns this platform's total. */
-export function addComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[]): number {
+export function addComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[], kind: CompKind = "used"): number {
   const db = getDb();
-  const have = listComps(itemId).filter((c) => c.platform === platform);
+  const have = listComps(itemId).filter((c) => c.platform === platform && c.kind === kind);
   const key = (c: { url: string | null; title: string; price: number }) => c.url || `${c.title}|${c.price}`;
   const seen = new Set(have.map(key));
   const fresh = comps.filter((c) => !seen.has(key(c)) && (seen.add(key(c)), true));
   const t = now();
   const ins = db.prepare(
-    `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+    `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at, kind) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
   );
   db.transaction(() => {
-    for (const c of fresh) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t);
+    for (const c of fresh) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t, kind);
   })();
-  audit(itemId, "comps.added", { platform, count: fresh.length });
+  audit(itemId, "comps.added", { platform, kind, count: fresh.length });
   return have.length + fresh.length;
 }
 
 /** Replaces this platform's comps for the item with a fresh snapshot. */
-export function replaceComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[]): number {
+export function replaceComps(itemId: string, platform: Comp["platform"], comps: NormalizedComp[], kind: CompKind = "used"): number {
   const db = getDb();
   const t = now();
   db.transaction(() => {
-    if (platform !== "manual") db.prepare(`DELETE FROM comps WHERE item_id = ? AND platform = ?`).run(itemId, platform);
+    if (platform !== "manual") db.prepare(`DELETE FROM comps WHERE item_id = ? AND platform = ? AND kind = ?`).run(itemId, platform, kind);
     const ins = db.prepare(
-      `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+      `INSERT INTO comps (id, item_id, platform, title, price, sold, date, url, condition, included, created_at, kind) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
     );
-    for (const c of comps) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t);
+    for (const c of comps) ins.run(nanoid(10), itemId, platform, c.title, c.price, c.sold ? 1 : 0, c.date, c.url, c.condition, t, kind);
   })();
-  audit(itemId, "comps.saved", { platform, count: comps.length });
+  audit(itemId, "comps.saved", { platform, kind, count: comps.length });
   return comps.length;
 }
 

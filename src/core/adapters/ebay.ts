@@ -103,4 +103,12 @@ export const ebay: PlatformAdapter = {
     }
     return plan.slice(0, 6);
   },
+
+  newPriceSearchPlan(item: Item) {
+    // Buy It Now listings in New condition, most specific queries only: a new price is only useful for the same model.
+    return compsQueries(item).slice(0, 2).map((q) => {
+      const p = new URLSearchParams({ _nkw: q, LH_ItemCondition: "1000", LH_BIN: "1", _ipg: "60" });
+      return { query: `${q} (new)`, kind: "new" as const, url: `https://www.ebay.com/sch/i.html?${p.toString()}#resale-item=${encodeURIComponent(item.id)}&auto=1&kind=new` };
+    });
+  },
 };

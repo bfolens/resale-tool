@@ -17,9 +17,14 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
   const searches = [];
+  const newSearches = [];
   await ctx.route("https://www.ebay.com/sch/**", (route) => {
     const u = new URL(route.request().url());
     const q = u.searchParams.get("_nkw");
+    if (!u.searchParams.get("LH_Sold")) {
+      newSearches.push(q);
+      return route.fulfill({ contentType: "text/html", body: fx.search({ cards: [["Sony WH-1000XM4 New Sealed", 278], ["NEW Sony WH1000XM4 black", 290], ["Sony WH-1000XM5 new", 399]] }) });
+    }
     searches.push({ q, cond: u.searchParams.get("LH_ItemCondition") });
     // First (exact) search: 2 real sales, then eBay's "fewer words" filler that must be ignored.
     if (searches.length === 1)
@@ -55,6 +60,18 @@ const assert = (c, m) => { if (!c) throw new Error("ASSERT: " + m); console.log(
   assert(!after.comps.some((c) => c.price === 999 || c.price === 5), "'fewer words' filler ignored");
   assert(!after.comps.some((c) => c.price === 230), "other model from the broader search dropped");
   assert(ctx.pages().every((p) => !p.url().includes("ebay.com")), "background window closed");
+
+  // What it costs new: Buy It Now listings in New condition, same model only.
+  const res2 = await app.evaluate((args) => new Promise((resolve) => {
+    addEventListener("message", (e) => e.data?.type === "compsFetched" && e.data.requestId === "t2" && resolve(e.data));
+    postMessage({ source: "resale-app", type: "fetchComps", requestId: "t2", itemId: args.itemId, plan: args.plan, enough: 4 }, location.origin);
+  }), { itemId, plan: view.compsSearch[0].newPlan });
+  console.log("new prices:", JSON.stringify(res2));
+  assert(res2.ok && res2.saved === 2, "2 new listings of the same model kept (XM5 dropped)");
+  const priced = await (await fetch(`${APP}/api/items/${itemId}`)).json();
+  assert(priced.pricing.newPrice === 285 && priced.pricing.newSource === "new_listings", `new price from listings: ${priced.pricing.newPrice}`);
+  assert(priced.comps.filter((c) => c.sold).length === 9, "sold comps untouched by the new-price search");
+  console.log("reasons:", priced.pricing.reasons.join(" | "));
   await ctx.close();
   console.log("COMPS E2E PASSED");
 })().catch((e) => { console.error(e); process.exit(1); });

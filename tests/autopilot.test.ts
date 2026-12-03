@@ -112,7 +112,7 @@ describe("automatic proposal", () => {
     await auto.proposeFinish(id, "Searched eBay: 0 recent sales kept.");
     const item = repo.getItem(id)!;
     expect(item.master).toBeTruthy();
-    expect(item.autopilot?.notes.join(" ")).toMatch(/No sales found/);
+    expect(item.autopilot?.notes.join(" ")).toMatch(/No recent used sales/);
     expect(service.itemView(id).blockers).toContain("Set a price.");
   });
 

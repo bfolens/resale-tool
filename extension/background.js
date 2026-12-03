@@ -90,7 +90,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (c) settle(c);
 });
 
-async function fetchComps(itemId, plan) {
+async function fetchComps(itemId, plan, enough = ENOUGH_COMPS) {
   const valid = (plan || []).filter(
     (p) => typeof p?.url === "string" && p.url.startsWith("https://www.ebay.com/sch/") && p.url.includes(`resale-item=${itemId}`) && p.url.includes("auto=1"),
   ).slice(0, 6);
@@ -116,12 +116,12 @@ async function fetchComps(itemId, plan) {
       }
       const res = await appFetch("/api/ext/comps", {
         method: "POST",
-        body: JSON.stringify({ itemId, platform: "ebay", sold: r.sold, comps: r.comps, append: replaced }),
+        body: JSON.stringify({ itemId, platform: "ebay", sold: r.sold, comps: r.comps, append: replaced, kind: step.kind === "new" ? "new" : "used" }),
       });
       replaced = true;
       total = (await res.json()).saved;
       tried.push({ query: step.query, read: r.comps.length });
-      if (total >= ENOUGH_COMPS) break;
+      if (total >= enough) break;
     }
   } finally {
     chrome.windows.remove(win.id).catch(() => {});
@@ -131,7 +131,7 @@ async function fetchComps(itemId, plan) {
 
 const handlers = {
   async fetchComps(msg) {
-    return fetchComps(msg.itemId, msg.plan);
+    return fetchComps(msg.itemId, msg.plan, Number(msg.enough) > 0 ? Number(msg.enough) : ENOUGH_COMPS);
   },
 
   async autoComps(msg, sender) {

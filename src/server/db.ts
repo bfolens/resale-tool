@@ -95,6 +95,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE items ADD COLUMN search_queries TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE items ADD COLUMN autopilot TEXT;
   `,
+  // New-price reference and model age for the price estimate.
+  `
+  ALTER TABLE comps ADD COLUMN kind TEXT NOT NULL DEFAULT 'used';
+  ALTER TABLE items ADD COLUMN release_year INTEGER;
+  `,
 ];
 
 let db: Database.Database | null = null;

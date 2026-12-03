@@ -43,6 +43,8 @@ export interface Identification {
   confidence: number;
   /** Short marketplace search queries, most specific first. */
   searchQueries: string[];
+  /** Approximate year this model came out, if the model knows it (for age-based pricing). */
+  releaseYear: number | null;
 }
 
 /** Progress of the automatic proposal (photos -> filled-in listing). */
@@ -121,7 +123,11 @@ export interface Comp {
   url: string | null;
   condition: string | null;
   included: boolean;
+  /** "used": comparable sales that set the price; "new": what it costs new today. */
+  kind: CompKind;
 }
+
+export type CompKind = "used" | "new";
 
 export interface MasterListing {
   title: string;

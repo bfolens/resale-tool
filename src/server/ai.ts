@@ -98,6 +98,7 @@ const IdentifySchema = z.object({
   condition_notes: z.string().describe("Visible wear or defects only; empty if none visible"),
   label_text: z.string().describe("Verbatim model number / label / barcode digits read from the photos, empty if none"),
   search_queries: z.array(z.string()).describe("2 or 3 short queries (2 to 5 words) a buyer would type on eBay to find this item sold, most specific first, the last one broad (brand + item type). No hedging words, brackets or condition words."),
+  release_year: z.number().nullable().describe("Approximate year this exact model first went on sale; null if you are not reasonably sure"),
   confidence: z.number().describe("0 to 1: how sure you are about brand AND exact model together"),
   reasoning: z.string().describe("One sentence: what evidence identified the model"),
 });
@@ -131,6 +132,7 @@ export async function identifyItem(photosB64: string[], notes: string): Promise<
     conditionNotes: r.condition_notes.trim(),
     labelText: r.label_text.trim(),
     confidence: Math.max(0, Math.min(1, r.confidence)),
+    releaseYear: r.release_year && r.release_year > 1950 && r.release_year <= new Date().getFullYear() ? Math.round(r.release_year) : null,
     searchQueries: r.search_queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
     reasoning: r.reasoning,
   };

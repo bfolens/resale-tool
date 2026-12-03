@@ -1,8 +1,7 @@
-import { suggestPrice } from "@/core/pricing";
 import type { AutopilotState } from "@/core/types";
 import { findPurchases, gmailAccount, gmailConfigured } from "./gmail";
 import * as repo from "./repo";
-import { applySuggestedPrice, generateDraft, LOW_CONFIDENCE, mustItem, runIdentify } from "./service";
+import { applySuggestedPrice, generateDraft, LOW_CONFIDENCE, mustItem, pricingFor, runIdentify } from "./service";
 
 // The automatic proposal: photos in, filled-in listing out, for the user to review.
 // Runs in two halves because comps come from the user's browser (the extension):
@@ -71,22 +70,19 @@ export async function proposeStart(id: string, origin: string) {
 /** compsNote: what the extension reported (how many sales it read, or why it couldn't). */
 export async function proposeFinish(id: string, compsNote?: string) {
   const before = mustItem(id);
-  const notes = [...(before.autopilot?.notes ?? [])];
+  // Keep the identify and purchase notes from the start; replace earlier pricing notes.
+  const notes = [...(before.autopilot?.notes ?? []).slice(0, 2)];
   if (compsNote) notes.push(compsNote);
 
   setState(id, "pricing", notes);
-  const settings = repo.getSettings();
-  const s = suggestPrice(repo.listComps(id), settings.pricingPreference, repo.getPurchase(id)?.pricePaid ?? null);
+  const s = pricingFor(before);
   if (before.userEdited.includes("price") && before.price) {
-    notes.push(`Kept your price of $${before.price}.`);
+    notes.push(`Kept your price of $${before.price}. For reference:`, ...s.reasons);
   } else if (s.price !== null) {
     applySuggestedPrice(id);
-    notes.push(
-      `Suggested $${s.price} from ${s.used} ${s.basis === "sold" ? "sold" : s.basis} listings (range $${s.low} to $${s.high}).` +
-        (s.thin ? " That's very few sales, so check it." : ""),
-    );
+    notes.push(...s.reasons);
   } else {
-    notes.push("No sales found to price from. Type a price under Price.");
+    notes.push(...s.reasons, "Type a price under Price.");
   }
 
   setState(id, "drafting", notes);

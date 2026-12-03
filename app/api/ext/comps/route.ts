@@ -22,7 +22,7 @@ export async function POST(req: Request) {
   const given = req.headers.get("x-extension-token") ?? "";
   if (!token || !safeEqual(token, given)) return NextResponse.json({ error: "Bad extension token" }, { status: 401, headers: CORS });
 
-  const body = (await req.json().catch(() => null)) as { itemId?: string; platform?: string; sold?: boolean; append?: boolean; comps?: RawComp[] } | null;
+  const body = (await req.json().catch(() => null)) as { itemId?: string; platform?: string; sold?: boolean; append?: boolean; kind?: string; comps?: RawComp[] } | null;
   if (!body?.itemId || !Array.isArray(body.comps)) return NextResponse.json({ error: "Missing itemId or comps" }, { status: 400, headers: CORS });
   const item = repo.getItem(body.itemId);
   if (!item) return NextResponse.json({ error: "Unknown item" }, { status: 404, headers: CORS });
@@ -31,8 +31,11 @@ export async function POST(req: Request) {
 
   // eBay comps source: sold listings, last 90 days (FSD adapter table).
   let comps = withinDays(normalizeComps(body.comps.slice(0, 200), { sold: !!body.sold, limit: 60 }), 90);
+  const kind = body.kind === "new" ? "new" : "used";
+  // New listings are current (no date filter) and must name the same model.
+  if (kind === "new") comps = sameModel(normalizeComps(body.comps.slice(0, 200), { sold: false, limit: 60 }), item.model);
   // append: a broader follow-up search adds to the first one's results, keeping only the same model.
-  if (body.append) comps = sameModel(comps, item.model);
-  const saved = body.append ? repo.addComps(body.itemId, adapter.id, comps) : repo.replaceComps(body.itemId, adapter.id, comps);
+  else if (body.append) comps = sameModel(comps, item.model);
+  const saved = body.append ? repo.addComps(body.itemId, adapter.id, comps, kind) : repo.replaceComps(body.itemId, adapter.id, comps, kind);
   return NextResponse.json({ saved }, { headers: CORS });
 }

@@ -11,7 +11,9 @@ Add photos to a new item and the listing fills itself in, with no button to pres
 1. Claude identifies the item from the photos (brand, model, condition) and suggests short eBay search terms.
 2. If Gmail is connected, it looks for your order and takes it when the match is strong (75%+ with a price). Weaker matches wait for you under Purchase.
 3. The extension reads recent eBay sold listings in a small background window: the exact model in the same condition first, then any condition, then broader searches, until it has 8 sales. Results from broader searches are kept only if they name the same model number, and eBay's "results matching fewer words" filler is ignored. eBay has to be signed in in that browser.
-4. The price is set from those sales, and the title and description are written.
+4. It also checks what the item costs new today (new Buy It Now listings of the same model, else what you paid).
+5. The price: with 3+ recent sales, the sales decide, capped at 90% of the new price. With fewer, they are averaged with an estimate from the new price, condition (new 85%, like new 75%, good 60%, fair 45%, for parts 20%) and age (about 15% less per year since purchase, or since the model came out). With none, the estimate stands alone. The Price step lists each of these numbers.
+6. The title and description are written.
 
 The **Proposal** box at the top says what was found and what to check. Anything you type (brand, model, price, edited text) is kept on **Refresh prices** or **Redo from photos**. Nothing is approved or posted without you.
 

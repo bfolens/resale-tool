@@ -21,7 +21,9 @@ export interface PlatformAdapter {
   /** URL of a search the user opens in their own browser to collect comps (F4.1). */
   compsSearchUrl(item: Item): string | null;
   /** Searches the extension runs on its own, specific to broad; it stops once it has enough sales. */
-  compsSearchPlan(item: Item): { query: string; url: string }[];
+  compsSearchPlan(item: Item): { query: string; url: string; kind?: "used" | "new" }[];
+  /** Searches for what the item costs new today (active new listings). */
+  newPriceSearchPlan(item: Item): { query: string; url: string; kind: "new" }[];
   /** Where a posting job starts in the user's browser (F7.2). */
   postStartUrl: string;
   /** Platform's own page for creating a listing by hand (Copy and open, F7.8). */

@@ -1,6 +1,6 @@
 import { getAdapter, availableAdapters } from "@/core/adapters";
 import { draftFacts, unsupportedNumbers } from "@/core/draft";
-import { suggestPrice } from "@/core/pricing";
+import { proposePrice } from "@/core/pricing";
 import { afterDraft, afterEdit, afterIdentify, afterPrice, approvalBlockers } from "@/core/status";
 import type { Identification, Item, MasterListing, PlatformId, PlatformListing, ValidationIssue } from "@/core/types";
 import { draftListing, identifyItem } from "./ai";
@@ -28,8 +28,10 @@ export function itemView(id: string) {
     purchase,
     purchaseCandidates: repo.getPurchaseCandidates(id),
     comps,
-    pricing: suggestPrice(comps, settings.pricingPreference, purchase?.pricePaid ?? null),
-    compsSearch: availableAdapters().map((a) => ({ platform: a.id, name: a.name, url: a.compsSearchUrl(item), plan: a.compsSearchPlan(item) })),
+    pricing: pricingFor(item),
+    compsSearch: availableAdapters().map((a) => ({
+      platform: a.id, name: a.name, url: a.compsSearchUrl(item), plan: a.compsSearchPlan(item), newPlan: a.newPriceSearchPlan(item),
+    })),
     listings: platformListings(item),
     blockers: approvalBlockers(item, repo.photoCount(id)),
     audit: repo.auditFor(id),
@@ -54,6 +56,7 @@ export async function runIdentify(id: string) {
   for (const k of ["brand", "model", "category", "attributes", "condition", "conditionNotes", "labelText"] as const) {
     if (!item.userEdited.includes(k)) (patch as any)[k] = result[k];
   }
+  patch.releaseYear = item.userEdited.includes("model") ? item.releaseYear ?? null : result.releaseYear;
   patch.confidence = result.confidence;
   // Queries follow the user's corrections: only the model's own when brand and model are its own.
   patch.searchQueries = item.userEdited.some((k) => k === "brand" || k === "model") ? [] : result.searchQueries;
@@ -101,12 +104,23 @@ export function editItem(id: string, body: Record<string, unknown>) {
 
 // ---------- F4 ----------
 
+/** Price proposal from used sales, the new price, condition and age. */
+export function pricingFor(item: Item) {
+  const purchase = repo.getPurchase(item.id);
+  return proposePrice({
+    comps: repo.listComps(item.id),
+    preference: repo.getSettings().pricingPreference,
+    condition: item.condition ?? null,
+    purchasePrice: purchase?.pricePaid ?? null,
+    purchaseDate: purchase?.orderDate ?? null,
+    releaseYear: item.releaseYear ?? null,
+  });
+}
+
 export function applySuggestedPrice(id: string) {
   const item = mustItem(id);
-  const settings = repo.getSettings();
-  const purchase = repo.getPurchase(id);
-  const s = suggestPrice(repo.listComps(id), settings.pricingPreference, purchase?.pricePaid ?? null);
-  if (s.price === null) throw new BadRequest("No usable comps. Add comps or type a price.");
+  const s = pricingFor(item);
+  if (s.price === null) throw new BadRequest("Nothing to price from yet. Type a price.");
   const updated = repo.updateItem(id, {
     price: s.price,
     priceLow: s.low,

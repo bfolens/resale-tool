@@ -66,8 +66,10 @@ export default function ItemPage() {
         setV(r);
         if (r.item.autopilot?.stage === "failed") return;
       }
-      setProposing("Reading recent eBay sold prices in a background window…");
-      const compsNote = await readCompsViaExtension(id, r.compsSearch?.[0]?.plan ?? []);
+      setProposing("Reading recent eBay sold prices, and what it costs new, in a background window…");
+      const soldNote = await readCompsViaExtension(id, r.compsSearch?.[0]?.plan ?? [], "sold");
+      const newNote = /^Searched/.test(soldNote) ? await readCompsViaExtension(id, r.compsSearch?.[0]?.newPlan ?? [], "new") : "";
+      const compsNote = [soldNote, newNote].filter(Boolean).join(" ");
       setProposing("Setting the price and writing the listing…");
       setV(await api(`/api/items/${id}/propose`, { method: "POST", json: { stage: "finish", compsNote } }));
     } catch (e: any) {
@@ -128,7 +130,7 @@ type StepProps = {
 // ---------- Proposal ----------
 
 /** Asks the browser extension to read eBay sold listings; returns a one-line note for the proposal. */
-function readCompsViaExtension(itemId: string, plan: { query: string; url: string }[]): Promise<string> {
+function readCompsViaExtension(itemId: string, plan: { query: string; url: string }[], kind: "sold" | "new"): Promise<string> {
   const root = document.documentElement.dataset;
   if (!plan.length) return Promise.resolve("No search to run yet: the item has no brand or model.");
   if (!root.resaleExtension) return Promise.resolve("The Resale tool helper extension isn't in this browser, so no eBay prices were read.");
@@ -149,10 +151,14 @@ function readCompsViaExtension(itemId: string, plan: { query: string; url: strin
       if (m.problem === "signin") return done("eBay wants you signed in to show sold prices. Sign in to eBay in this browser, then press Refresh prices.");
       if (m.problem === "blocked") return done("eBay showed a robot check. Open the search under Price, get past it, then press Refresh prices.");
       const queries = (m.tried ?? []).map((t: any) => `"${t.query}"`).join(", ");
-      done(`Searched eBay sold listings for ${queries || "the item"}: ${m.saved} recent sales kept.`);
+      done(
+        kind === "sold"
+          ? `Searched eBay sold listings for ${queries || "the item"}: ${m.saved} recent sales kept.`
+          : `Checked new prices (${queries || "the item"}): ${m.saved} new listings of the same model.`,
+      );
     };
     window.addEventListener("message", onMsg);
-    window.postMessage({ source: "resale-app", type: "fetchComps", requestId, itemId, plan }, location.origin);
+    window.postMessage({ source: "resale-app", type: "fetchComps", requestId, itemId, plan, enough: kind === "new" ? 4 : 8 }, location.origin);
   });
 }
 
@@ -445,20 +451,18 @@ function PriceStep({ v, act, busy, id }: StepProps) {
       <div className="grid2">
         <div>
           <h3>Suggestion</h3>
-          {s.price === null ? (
-            <p className="muted">No comps yet.</p>
-          ) : (
+          {s.price !== null && (
             <>
               <div style={{ fontSize: 28, fontWeight: 700 }}>{money(s.price)}</div>
-              <div className="small">
-                Range {money(s.low)} – {money(s.high)} · median {money(s.median)} · {s.used} {s.basis} comps
-                {s.dropped.length > 0 && <> · {s.dropped.length} outliers ignored</>}
-              </div>
-              {v.purchase?.pricePaid && <div className="small">Paid {money(v.purchase.pricePaid)} → this is {s.percentOfPurchase}% of it</div>}
-              <div className="small muted">Preference: {v.settings.pricingPreference} (change in Settings)</div>
-              {s.thin && <div className="small warn">Fewer than 3 comps: set the price yourself.</div>}
+              <div className="small">Range {money(s.low)} – {money(s.high)}</div>
             </>
           )}
+          <ul className="small" style={{ margin: "6px 0", paddingLeft: 18 }}>
+            {s.reasons.map((r: string, i: number) => <li key={i}>{r}</li>)}
+            {s.dropped.length > 0 && <li>{s.dropped.length} unusually high or low sales ignored.</li>}
+          </ul>
+          {v.purchase?.pricePaid && s.percentOfPurchase && <div className="small">That's {s.percentOfPurchase}% of what you paid.</div>}
+          <div className="small muted">Preference: {v.settings.pricingPreference} (change in Settings). Condition and age rules of thumb: new 85%, like new 75%, good 60%, fair 45%, for parts 20% of the new price, then about 15% less per year of age.</div>
         </div>
         <div>
           <h3>Your price</h3>
@@ -473,10 +477,10 @@ function PriceStep({ v, act, busy, id }: StepProps) {
 
       <details style={{ marginTop: 12 }}>
         <summary className="small">
-          {comps.length ? `The ${comps.length} listings behind this price` : "Where prices come from"}
+          {comps.length ? `The ${comps.length} eBay listings behind this price` : "Where prices come from"}
         </summary>
         <p className="small muted">
-          The proposal reads recent eBay sold listings in a background window, starting with an exact search and widening it until it has enough sales.
+          The proposal reads recent eBay sold listings and current new Buy It Now listings in a background window, starting with an exact search and widening it until it has enough sales.
           Untick any listing that isn't the same item, then press Use suggestion.
           {search?.url && (
             <> You can also <a href={search.url} target="_blank" rel="noreferrer">open the search yourself</a> and click <em>Send comps</em> on that page.</>
@@ -492,7 +496,7 @@ function PriceStep({ v, act, busy, id }: StepProps) {
                   <td><input type="checkbox" checked={c.included} onChange={(e) => act("inc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "PATCH", json: { included: e.target.checked } }))} /></td>
                   <td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}{c.condition && <div className="small muted">{c.condition}</div>}</td>
                   <td>{money(c.price)}</td>
-                  <td>{c.sold ? "Sold" : "Active"}{s.dropped.includes(c.id) && <div className="small warn">outlier</div>}</td>
+                  <td>{c.kind === "new" ? "New (reference)" : c.sold ? "Sold" : "Active"}{s.dropped.includes(c.id) && <div className="small warn">outlier</div>}</td>
                   <td className="small">{c.date ?? ""}</td>
                   <td><button className="small" onClick={() => act("delc", () => api(`/api/items/${id}/comps/${c.id}`, { method: "DELETE" }))}>✕</button></td>
                 </tr>

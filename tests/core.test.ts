@@ -9,7 +9,7 @@ import { afterEdit, afterIdentify, approvalBlockers } from "@/core/status";
 import { DEFAULT_SETTINGS, type Comp, type Item } from "@/core/types";
 
 const comp = (id: string, price: number, sold = true, included = true): Comp => ({
-  id, itemId: "i", platform: "ebay", title: `c${id}`, price, sold, date: null, url: null, condition: null, included,
+  id, itemId: "i", platform: "ebay", title: `c${id}`, price, sold, date: null, url: null, condition: null, included, kind: "used",
 });
 
 const baseItem = (over: Partial<Item> = {}): Item => ({
